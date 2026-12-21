@@ -32,13 +32,17 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Build and test Web UI
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run test
+          bun run build
+          cd ..
+          rm -rf internal/web/dist
+          mkdir -p internal/web/dist
+          cp -R web/dist/. internal/web/dist/
+
       - name: Run Go tests
         run: go test -race -count=1 ./...
-
-      - name: Install web dependencies
-        working-directory: web
-        run: bun install --frozen-lockfile
-
-      - name: Run web typecheck, tests, and build
-        working-directory: web
-        run: bun run typecheck && bun run test && bun run build

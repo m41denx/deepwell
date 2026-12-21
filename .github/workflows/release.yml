@@ -32,12 +32,20 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Build and test Web UI
+        run: |
+          cd web
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run test
+          bun run build
+          cd ..
+          rm -rf internal/web/dist
+          mkdir -p internal/web/dist
+          cp -R web/dist/. internal/web/dist/
+
       - name: Run Go tests
         run: go test -race -count=1 ./...
-
-      - name: Run web tests
-        working-directory: web
-        run: bun install --frozen-lockfile && bun run typecheck && bun run test
 
   docker:
     name: Build & Push Container (ghcr.io)
