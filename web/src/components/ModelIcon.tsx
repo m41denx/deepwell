@@ -122,7 +122,7 @@ export function matchModelIcon(repoId: string): IconMatch | null {
 interface ModelIconProps {
   repoId: string;
   kind?: "model" | "dataset" | string;
-  size?: "sm" | "md" | "lg";
+  size?: "sm" | "md" | "card" | "lg";
   className?: string;
 }
 
@@ -130,11 +130,13 @@ export function ModelIcon({ repoId, kind = "model", size = "md", className }: Mo
   const tileSize =
     size === "sm"
       ? "size-5 rounded-md"
-      : size === "lg"
-        ? "size-9 rounded-xl"
-        : "size-6 rounded-md";
+      : size === "card"
+        ? "size-8 rounded-lg"
+        : size === "lg"
+          ? "size-9 rounded-xl"
+          : "size-6 rounded-md";
   const imgSize =
-    size === "sm" ? "size-3.5" : size === "lg" ? "size-5" : "size-4";
+    size === "sm" ? "size-3.5" : size === "card" || size === "lg" ? "size-5" : "size-4";
 
   if (kind === "dataset") {
     return (

@@ -19,7 +19,13 @@ export function RepoName({ repoId, className, size = "md" }: RepoNameProps) {
         : "text-sm";
 
   return (
-    <span className={cn("inline-flex min-w-0 items-baseline gap-1 font-medium", sizeClasses, className)}>
+    <span
+      className={cn(
+        "inline-flex max-w-full min-w-0 items-baseline gap-1 overflow-hidden font-medium",
+        sizeClasses,
+        className,
+      )}
+    >
       {namespace && (
         <>
           <span className="shrink-0 font-normal text-zinc-400">{namespace}</span>
@@ -28,7 +34,7 @@ export function RepoName({ repoId, className, size = "md" }: RepoNameProps) {
           </span>
         </>
       )}
-      <span className="truncate text-zinc-100">{name}</span>
+      <span className="min-w-0 truncate text-ellipsis text-zinc-100">{name}</span>
     </span>
   );
 }

@@ -209,19 +209,17 @@ export function ActivityPage() {
               const isPaused = job.status === "paused";
 
               return (
-                <div key={job.id} className="glass rounded-xl p-4">
+                <div key={job.id} className="glass min-w-0 overflow-hidden rounded-xl p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <ModelIcon repoId={repoLabel} kind={job.repository?.kind} size="md" />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <Link href={`/library/${job.repository_id}`} className="hover:underline">
-                            <RepoName repoId={repoLabel} size="sm" />
-                          </Link>
-                          <Badge variant="outline" className="text-[10px]">
-                            {job.trigger}
-                          </Badge>
-                        </div>
+                    <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
+                      <ModelIcon repoId={repoLabel} kind={job.repository?.kind} size="card" />
+                      <div className="min-w-0 flex-1 space-y-0.5 overflow-hidden">
+                        <Link
+                          href={`/library/${job.repository_id}`}
+                          className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap hover:underline"
+                        >
+                          <RepoName repoId={repoLabel} size="sm" />
+                        </Link>
                         <p className="truncate font-mono text-[11px] text-zinc-500">{subtitle}</p>
                       </div>
                     </div>
@@ -232,33 +230,36 @@ export function ActivityPage() {
                           type="button"
                           variant="secondary"
                           size="xs"
+                          title="Resume job"
                           disabled={busyJobId === job.id}
                           onClick={() => void handleJobAction(job.id, api.resumeJob)}
                         >
                           <Play className="size-3" strokeWidth={2} />
-                          Resume
+                          <span className="hidden sm:inline">Resume</span>
                         </Button>
                       ) : (
                         <Button
                           type="button"
                           variant="secondary"
                           size="xs"
+                          title="Pause job"
                           disabled={busyJobId === job.id}
                           onClick={() => void handleJobAction(job.id, api.pauseJob)}
                         >
                           <Pause className="size-3" strokeWidth={2} />
-                          Pause
+                          <span className="hidden sm:inline">Pause</span>
                         </Button>
                       )}
                       <Button
                         type="button"
                         variant="outline"
                         size="xs"
+                        title="Cancel job"
                         disabled={busyJobId === job.id}
                         onClick={() => void handleJobAction(job.id, api.cancelJob)}
                       >
                         <Square className="size-3" strokeWidth={2} />
-                        Cancel
+                        <span className="hidden sm:inline">Cancel</span>
                       </Button>
                     </div>
                   </div>

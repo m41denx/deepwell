@@ -30,7 +30,6 @@ import { ModelIcon } from "@/components/ModelIcon";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StorageBreakdownCard } from "@/components/StorageBreakdownCard";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
@@ -208,9 +207,9 @@ export function DashboardPage() {
       </div>
 
       {/* Asymmetric 2-Column Workspace */}
-      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+      <div className="grid min-w-0 grid-cols-1 gap-8 lg:grid-cols-12">
         {/* Main Column */}
-        <div className="space-y-8 lg:col-span-8">
+        <div className="min-w-0 space-y-8 lg:col-span-8">
           {/* Active Transfers Section */}
           {liveActiveJobs.length > 0 && (
             <section className="space-y-3">
@@ -239,62 +238,60 @@ export function DashboardPage() {
                   const totalFiles = prog ? prog.total_files : job.total_files;
 
                   return (
-                    <div key={job.id} className="glass rounded-xl p-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="flex min-w-0 items-start gap-2.5">
+                    <div key={job.id} className="glass min-w-0 overflow-hidden rounded-xl p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 items-center gap-3 overflow-hidden">
                           <ModelIcon
                             repoId={repoLabel}
                             kind={job.repository?.kind}
-                            size="md"
-                            className="mt-0.5"
+                            size="card"
                           />
-                          <div className="min-w-0 space-y-1">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <Link
-                                href={`/library/${job.repository_id}`}
-                                className="hover:underline"
-                              >
-                                <RepoName repoId={repoLabel} />
-                              </Link>
-                              <StatusBadge status={job.status} />
-                              <Badge variant="outline">{job.trigger}</Badge>
-                            </div>
+                          <div className="min-w-0 flex-1 space-y-0.5 overflow-hidden">
+                            <Link
+                              href={`/library/${job.repository_id}`}
+                              className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap hover:underline"
+                            >
+                              <RepoName repoId={repoLabel} />
+                            </Link>
                             <p className="truncate font-mono text-xs text-zinc-400">{subtitle}</p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex shrink-0 items-center gap-1.5">
                           {job.status === "paused" ? (
                             <Button
                               type="button"
                               variant="secondary"
                               size="xs"
+                              title="Resume job"
                               disabled={cancelingId === job.id}
                               onClick={() => void handleJobAction(job.id, api.resumeJob)}
                             >
                               <Play className="size-3" strokeWidth={2} />
-                              Resume
+                              <span className="hidden sm:inline">Resume</span>
                             </Button>
                           ) : (
                             <Button
                               type="button"
                               variant="secondary"
                               size="xs"
+                              title="Pause job"
                               disabled={cancelingId === job.id}
                               onClick={() => void handleJobAction(job.id, api.pauseJob)}
                             >
                               <Pause className="size-3" strokeWidth={2} />
-                              Pause
+                              <span className="hidden sm:inline">Pause</span>
                             </Button>
                           )}
                           <Button
                             type="button"
                             variant="outline"
                             size="xs"
+                            title="Cancel job"
                             disabled={cancelingId === job.id}
                             onClick={() => void handleJobAction(job.id, api.cancelJob)}
                           >
                             <Square className="size-3" strokeWidth={2} />
-                            Cancel
+                            <span className="hidden sm:inline">Cancel</span>
                           </Button>
                         </div>
                       </div>
@@ -422,7 +419,7 @@ export function DashboardPage() {
         </div>
 
         {/* Right Rail */}
-        <aside className="space-y-8 lg:col-span-4">
+        <aside className="min-w-0 space-y-8 lg:col-span-4">
           {/* Disk Storage Breakdown */}
           <StorageBreakdownCard storage={stats?.storage} loading={loading} compact />
 

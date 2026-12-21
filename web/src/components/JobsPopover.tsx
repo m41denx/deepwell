@@ -158,7 +158,7 @@ export function JobsPopover() {
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-[380px] p-0 sm:w-[430px]">
+      <PopoverContent align="end" className="w-[calc(100vw-1.5rem)] max-w-[420px] p-0">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
           <div className="flex items-center gap-2">
@@ -171,9 +171,7 @@ export function JobsPopover() {
               <Badge variant="warning" className="px-1.5 py-0 text-[10px] tabular-nums">
                 {pausedCount} paused
               </Badge>
-            ) : (
-              <span className="text-[11px] text-zinc-500">Idle</span>
-            )}
+            ) : null}
           </div>
 
           <Link
@@ -212,18 +210,17 @@ export function JobsPopover() {
                 return (
                   <div key={job.id} className="space-y-2.5 px-4 py-3.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="flex min-w-0 items-start gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
                         <ModelIcon
                           repoId={repoLabel}
                           kind={job.repository?.kind}
-                          size="sm"
-                          className="mt-0.5"
+                          size="md"
                         />
-                        <div className="min-w-0 space-y-0.5">
+                        <div className="min-w-0 flex-1 space-y-0.5 overflow-hidden">
                           <Link
                             href={`/library/${job.repository_id}`}
                             onClick={() => setOpen(false)}
-                            className="block min-w-0 truncate hover:underline"
+                            className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap hover:underline"
                           >
                             <RepoName repoId={repoLabel} size="sm" />
                           </Link>
@@ -324,13 +321,13 @@ export function JobsPopover() {
                       key={job.id}
                       className="flex items-center justify-between gap-3 px-4 py-2.5"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <ModelIcon repoId={repoLabel} kind={job.repository?.kind} size="sm" />
-                        <div className="min-w-0 space-y-0.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
+                        <ModelIcon repoId={repoLabel} kind={job.repository?.kind} size="md" />
+                        <div className="min-w-0 flex-1 space-y-0.5 overflow-hidden">
                           <Link
                             href={`/library/${job.repository_id}`}
                             onClick={() => setOpen(false)}
-                            className="block min-w-0 truncate hover:underline"
+                            className="block max-w-full min-w-0 overflow-hidden text-ellipsis whitespace-nowrap hover:underline"
                           >
                             <RepoName repoId={repoLabel} size="sm" />
                           </Link>
