@@ -3,7 +3,6 @@ import {
   Check,
   Copy,
   HardDrive,
-  KeyRound,
   Plus,
   Save,
   Trash2,
@@ -19,13 +18,6 @@ import {
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -44,10 +36,12 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const GB = 1024 * 1024 * 1024;
 
 export function SettingsPage() {
+  const [activeTab, setActiveTab] = useState("upstream");
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [tokens, setTokens] = useState<APIToken[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,8 +121,8 @@ export function SettingsPage() {
     void loadAll();
   }, [loadAll]);
 
-  const handleSaveSettings = async (e: FormEvent) => {
-    e.preventDefault();
+  const handleSaveSettings = async (e?: FormEvent) => {
+    e?.preventDefault();
     setSaving(true);
     setError(null);
     setSavedNotice(null);
@@ -201,7 +195,7 @@ export function SettingsPage() {
       const res = await api.runGC();
       setGcResult(res);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "GC failed");
+      setError(err instanceof Error ? err.message : "Storage GC failed");
     } finally {
       setRunningGC(false);
     }
@@ -243,190 +237,232 @@ export function SettingsPage() {
   };
 
   if (loading) {
-    return <Card className="p-8 text-center text-sm text-zinc-400">Loading settings...</Card>;
+    return (
+      <div className="space-y-4 py-10">
+        <div className="h-7 w-48 rounded bg-white/[0.06]" />
+        <div className="h-4 w-80 rounded bg-white/[0.04]" />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-white">Settings</h1>
-        <p className="text-xs text-zinc-400">
-          Upstream hub credentials, pull-through proxy policy, storage GC, and client API tokens.
+      <div className="space-y-1">
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Settings</h1>
+        <p className="text-sm text-zinc-400">
+          Configure upstream hub access, pull-through caching, storage cleanup, and client API
+          tokens.
         </p>
       </div>
 
       {savedNotice && (
-        <div className="rounded-lg border border-[#3ec46d]/30 bg-[#3ec46d]/10 px-4 py-2.5 text-xs text-[#3ec46d]">
+        <div className="max-w-3xl rounded-lg border border-[#3ec46d]/30 bg-[#3ec46d]/10 px-4 py-2.5 text-xs text-[#3ec46d]">
           {savedNotice}
         </div>
       )}
       {error && (
-        <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-2.5 text-xs text-[#ef4d4d]">
+        <div className="max-w-3xl rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-2.5 text-xs text-[#ef4d4d]">
           {error}
         </div>
       )}
 
-      <form onSubmit={handleSaveSettings} className="space-y-5">
-        {/* Upstream & Credentials */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle>Upstream Hub</CardTitle>
-            <CardDescription>
-              Hugging Face endpoint and encrypted access token for gated repositories. Changing the
-              origin clears any saved token automatically.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="set-upstream-url">Upstream URL</Label>
-                <Input
-                  id="set-upstream-url"
-                  value={upstreamUrl}
-                  onChange={(e) => setUpstreamUrl(e.target.value)}
-                  className="font-mono text-xs"
-                />
+      <Tabs value={activeTab} onValueChange={setActiveTab} className="max-w-3xl">
+        <TabsList className="inline-flex h-auto flex-wrap justify-start gap-1">
+          <TabsTrigger value="upstream">Upstream</TabsTrigger>
+          <TabsTrigger value="pullthrough">Pull-Through</TabsTrigger>
+          <TabsTrigger value="sync">Sync &amp; Access</TabsTrigger>
+          <TabsTrigger value="storage">Storage</TabsTrigger>
+          <TabsTrigger value="tokens">API Tokens ({tokens.length})</TabsTrigger>
+        </TabsList>
+
+        {/* 1. Upstream Tab */}
+        <TabsContent value="upstream">
+          <form onSubmit={handleSaveSettings} className="glass divide-y divide-white/[0.08] rounded-2xl">
+            <div className="space-y-5 p-6">
+              <div className="space-y-1">
+                <h2 className="text-sm font-medium text-zinc-100">Upstream hub connection</h2>
+                <p className="text-xs text-zinc-400">
+                  Origin URL and encrypted access token for gated repositories. Changing the origin
+                  clears any stored token automatically.
+                </p>
               </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <Label htmlFor="set-hf-token">Upstream HF Token</Label>
-                  {settings?.has_hf_token && !clearHFToken && (
-                    <Badge variant="success" className="px-1.5 py-0 text-[10px]">
-                      Saved ({settings.hf_token_preview || "encrypted"})
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex gap-2">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <div className="flex h-4 items-center">
+                    <Label htmlFor="set-upstream-url" className="text-xs text-zinc-300">
+                      Upstream URL
+                    </Label>
+                  </div>
                   <Input
-                    id="set-hf-token"
-                    type="password"
-                    value={hfTokenInput}
-                    onChange={(e) => {
-                      setHfTokenInput(e.target.value);
-                      if (e.target.value) setClearHFToken(false);
-                    }}
-                    placeholder={
-                      settings?.has_hf_token
-                        ? "Leave empty to keep existing token"
-                        : "hf_..."
-                    }
-                    className="font-mono text-xs"
+                    id="set-upstream-url"
+                    value={upstreamUrl}
+                    onChange={(e) => setUpstreamUrl(e.target.value)}
+                    className="font-mono text-[13px]"
                   />
-                  {settings?.has_hf_token && (
-                    <Button
-                      type="button"
-                      variant={clearHFToken ? "destructive" : "outline"}
-                      size="sm"
-                      onClick={() => {
-                        setClearHFToken((v) => !v);
-                        setHfTokenInput("");
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex h-4 items-center justify-between gap-2">
+                    <Label htmlFor="set-hf-token" className="text-xs text-zinc-300">
+                      Hugging Face token
+                    </Label>
+                    {settings?.has_hf_token && !clearHFToken && (
+                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                        Saved ({settings.hf_token_preview || "encrypted"})
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <Input
+                      id="set-hf-token"
+                      type="password"
+                      value={hfTokenInput}
+                      onChange={(e) => {
+                        setHfTokenInput(e.target.value);
+                        if (e.target.value) setClearHFToken(false);
                       }}
-                    >
-                      {clearHFToken ? "Will clear" : "Clear"}
-                    </Button>
-                  )}
+                      placeholder={
+                        settings?.has_hf_token ? "Leave empty to keep saved token" : "hf_..."
+                      }
+                      className="font-mono text-[13px]"
+                    />
+                    {settings?.has_hf_token && (
+                      <Button
+                        type="button"
+                        variant={clearHFToken ? "destructive" : "outline"}
+                        size="sm"
+                        onClick={() => {
+                          setClearHFToken((v) => !v);
+                          setHfTokenInput("");
+                        }}
+                      >
+                        {clearHFToken ? "Will clear" : "Clear"}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={testingUpstream}
-                onClick={() => void handleTestUpstream()}
-              >
-                <Wifi className="size-3.5" strokeWidth={1.75} />
-                {testingUpstream ? "Testing..." : "Test connection"}
-              </Button>
-              {testResult && (
-                <span
-                  className={`font-mono text-xs ${
-                    testResult.ok ? "text-[#3ec46d]" : "text-[#ef4d4d]"
-                  }`}
+            <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={testingUpstream}
+                  onClick={() => void handleTestUpstream()}
                 >
-                  {testResult.ok
-                    ? `Connected${testResult.user ? ` as ${testResult.user}` : ""}`
-                    : testResult.error || "Connection failed"}
-                </span>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+                  <Wifi className="size-3.5" strokeWidth={1.75} />
+                  {testingUpstream ? "Testing..." : "Test connection"}
+                </Button>
+                {testResult && (
+                  <span
+                    className={`text-xs ${
+                      testResult.ok ? "text-[#3ec46d]" : "text-[#ef4d4d]"
+                    }`}
+                  >
+                    {testResult.ok
+                      ? `Connected${testResult.user ? ` as ${testResult.user}` : ""}`
+                      : testResult.error || "Connection failed"}
+                  </span>
+                )}
+              </div>
 
-        {/* Pull-Through Proxy */}
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-            <div>
-              <CardTitle>Pull-Through Proxy</CardTitle>
-              <CardDescription>
-                Stream uncached files to HF_ENDPOINT clients while caching SHA-256-verified blobs
-                in parallel.
-              </CardDescription>
+              <Button type="submit" size="sm" disabled={saving}>
+                <Save className="size-3.5" strokeWidth={1.75} />
+                {saving ? "Saving..." : "Save changes"}
+              </Button>
             </div>
-            <Switch checked={pullThroughEnabled} onCheckedChange={setPullThroughEnabled} />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="set-pt-allow">Allowlist globs (comma-separated)</Label>
-              <Input
-                id="set-pt-allow"
-                value={allowlistText}
-                onChange={(e) => setAllowlistText(e.target.value)}
-                placeholder="e.g. unsloth/*, bartowski/*, *"
-                className="font-mono text-xs"
-              />
-            </div>
+          </form>
+        </TabsContent>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="set-pt-ttl">Metadata TTL (seconds)</Label>
-                <Input
-                  id="set-pt-ttl"
-                  type="number"
-                  min={0}
-                  value={metadataTTL}
-                  onChange={(e) => setMetadataTTL(e.target.value)}
-                  className="font-mono text-xs"
-                />
+        {/* 2. Pull-Through Tab */}
+        <TabsContent value="pullthrough">
+          <form onSubmit={handleSaveSettings} className="glass divide-y divide-white/[0.08] rounded-2xl">
+            <div className="flex items-center justify-between gap-4 p-6">
+              <div className="space-y-1">
+                <h2 className="text-sm font-medium text-zinc-100">Pull-through proxy cache</h2>
+                <p className="text-xs text-zinc-400">
+                  Stream uncached files to HF_ENDPOINT clients while committing SHA-256-verified
+                  blobs to local storage in parallel.
+                </p>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="set-pt-maxfile">Max cached file (GB, 0 = unlimited)</Label>
-                <Input
-                  id="set-pt-maxfile"
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  value={maxFileGB}
-                  onChange={(e) => setMaxFileGB(e.target.value)}
-                  placeholder="Unlimited"
-                  className="font-mono text-xs"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="set-pt-maxtotal">Max pull-through total (GB)</Label>
-                <Input
-                  id="set-pt-maxtotal"
-                  type="number"
-                  step="1"
-                  min={0}
-                  value={maxTotalGB}
-                  onChange={(e) => setMaxTotalGB(e.target.value)}
-                  placeholder="Unlimited"
-                  className="font-mono text-xs"
-                />
-              </div>
+              <Switch checked={pullThroughEnabled} onCheckedChange={setPullThroughEnabled} />
             </div>
 
-            <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-medium text-zinc-200">
+            <div className="space-y-5 p-6">
+              <div className="space-y-1.5">
+                <Label htmlFor="set-pt-allow" className="text-xs text-zinc-300">
+                  Repository allowlist globs
+                </Label>
+                <Input
+                  id="set-pt-allow"
+                  value={allowlistText}
+                  onChange={(e) => setAllowlistText(e.target.value)}
+                  placeholder="unsloth/*, bartowski/*, *"
+                  className="font-mono text-[13px]"
+                />
+                <p className="text-xs text-zinc-500">
+                  Comma-separated patterns matching repositories allowed for on-demand caching.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-pt-ttl" className="text-xs text-zinc-300">
+                    Metadata TTL (sec)
+                  </Label>
+                  <Input
+                    id="set-pt-ttl"
+                    type="number"
+                    min={0}
+                    value={metadataTTL}
+                    onChange={(e) => setMetadataTTL(e.target.value)}
+                    className="tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-pt-maxfile" className="text-xs text-zinc-300">
+                    Max single file (GB)
+                  </Label>
+                  <Input
+                    id="set-pt-maxfile"
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    value={maxFileGB}
+                    onChange={(e) => setMaxFileGB(e.target.value)}
+                    placeholder="Unlimited"
+                    className="tabular-nums"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-pt-maxtotal" className="text-xs text-zinc-300">
+                    Max total cache (GB)
+                  </Label>
+                  <Input
+                    id="set-pt-maxtotal"
+                    type="number"
+                    step="1"
+                    min={0}
+                    value={maxTotalGB}
+                    onChange={(e) => setMaxTotalGB(e.target.value)}
+                    placeholder="Unlimited"
+                    className="tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/[0.06] px-6">
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-zinc-200">
                     Continue caching on client disconnect
                   </p>
-                  <p className="text-[11px] text-zinc-500">
+                  <p className="text-xs text-zinc-500">
                     Finish spooling and committing the blob if a streaming client aborts mid-file.
                   </p>
                 </div>
@@ -436,12 +472,12 @@ export function SettingsPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-4">
-                <div>
-                  <p className="text-xs font-medium text-zinc-200">Allow anonymous pull-through</p>
-                  <p className="text-[11px] text-zinc-500">
-                    Permit unauthenticated clients to trigger new pull-through downloads (gated
-                    repos are never pulled anonymously).
+              <div className="flex items-center justify-between gap-4 py-4">
+                <div className="space-y-0.5">
+                  <p className="text-sm font-medium text-zinc-200">Allow anonymous pull-through</p>
+                  <p className="text-xs text-zinc-500">
+                    Let unauthenticated clients trigger new pull-through downloads. Gated repos are
+                    never pulled anonymously.
                   </p>
                 </div>
                 <Switch
@@ -450,179 +486,207 @@ export function SettingsPage() {
                 />
               </div>
             </div>
-          </CardContent>
-        </Card>
 
-        {/* Sync & Access Defaults */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle>Sync &amp; Access</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="set-cron">Default sync cron</Label>
-                <Input
-                  id="set-cron"
-                  value={defaultSchedule}
-                  onChange={(e) => setDefaultSchedule(e.target.value)}
-                  className="font-mono text-xs"
-                />
+            <div className="flex justify-end px-6 py-4">
+              <Button type="submit" size="sm" disabled={saving}>
+                <Save className="size-3.5" strokeWidth={1.75} />
+                {saving ? "Saving..." : "Save changes"}
+              </Button>
+            </div>
+          </form>
+        </TabsContent>
+
+        {/* 3. Sync & Access Tab */}
+        <TabsContent value="sync">
+          <form onSubmit={handleSaveSettings} className="glass divide-y divide-white/[0.08] rounded-2xl">
+            <div className="space-y-5 p-6">
+              <div className="space-y-1">
+                <h2 className="text-sm font-medium text-zinc-100">Sync defaults</h2>
+                <p className="text-xs text-zinc-400">
+                  Default refresh cadence and worker concurrency applied to mirrored repositories.
+                </p>
               </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="set-conc">Max concurrent file downloads</Label>
-                <Input
-                  id="set-conc"
-                  type="number"
-                  min={1}
-                  max={16}
-                  value={maxConcurrent}
-                  onChange={(e) => setMaxConcurrent(e.target.value)}
-                  className="font-mono text-xs"
-                />
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-cron" className="text-xs text-zinc-300">
+                    Default cron schedule
+                  </Label>
+                  <Input
+                    id="set-cron"
+                    value={defaultSchedule}
+                    onChange={(e) => setDefaultSchedule(e.target.value)}
+                    className="font-mono text-[13px]"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-conc" className="text-xs text-zinc-300">
+                    Max concurrent downloads
+                  </Label>
+                  <Input
+                    id="set-conc"
+                    type="number"
+                    min={1}
+                    max={16}
+                    value={maxConcurrent}
+                    onChange={(e) => setMaxConcurrent(e.target.value)}
+                    className="tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="flex items-center justify-between gap-4 pt-1">
-              <div>
-                <p className="text-xs font-medium text-zinc-200">
-                  Allow anonymous HF API reads (air-gapped LAN)
+            <div className="flex items-center justify-between gap-4 p-6">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-zinc-200">
+                  Allow anonymous HF API reads
                 </p>
-                <p className="text-[11px] text-zinc-500">
-                  Let clients read already-mirrored repositories without setting HF_TOKEN.
+                <p className="text-xs text-zinc-500">
+                  Allow air-gapped LAN clients to pull already-mirrored repositories without
+                  providing an HF_TOKEN.
                 </p>
               </div>
               <Switch checked={allowAnonHFRead} onCheckedChange={setAllowAnonHFRead} />
             </div>
 
-            <div className="pt-2">
-              <Button type="submit" disabled={saving}>
+            <div className="flex justify-end px-6 py-4">
+              <Button type="submit" size="sm" disabled={saving}>
                 <Save className="size-3.5" strokeWidth={1.75} />
-                {saving ? "Saving..." : "Save settings"}
+                {saving ? "Saving..." : "Save changes"}
               </Button>
             </div>
-          </CardContent>
-        </Card>
-      </form>
-
-      {/* Storage & Blob GC */}
-      <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <HardDrive className="size-4 text-zinc-400" strokeWidth={1.75} />
-              Storage
-            </CardTitle>
-            <CardDescription>
-              Backend: <span className="font-mono text-zinc-200">{settings?.storage_type}</span> ·
-              Status:{" "}
-              <span className={settings?.storage_healthy ? "text-[#3ec46d]" : "text-[#ef4d4d]"}>
-                {settings?.storage_healthy ? "healthy" : "unhealthy"}
-              </span>
-            </CardDescription>
-          </div>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            disabled={runningGC}
-            onClick={() => void handleRunGC()}
-          >
-            {runningGC ? "Running GC..." : "Run unreferenced Blob GC"}
-          </Button>
-        </CardHeader>
-        {gcResult && (
-          <CardContent className="font-mono text-xs text-zinc-300">
-            Removed {gcResult.deleted_blobs} unreferenced blob(s), freed{" "}
-            {formatBytes(gcResult.freed_bytes)}.
-          </CardContent>
-        )}
-      </Card>
-
-      {/* Client API Tokens */}
-      <Card className="overflow-hidden">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2">
-            <KeyRound className="size-4 text-zinc-400" strokeWidth={1.75} />
-            API Tokens
-          </CardTitle>
-          <CardDescription>
-            Scoped <span className="font-mono text-zinc-200">dw_</span> bearer tokens for{" "}
-            <span className="font-mono text-zinc-200">HF_TOKEN</span> and automation.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <form onSubmit={handleCreateToken} className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              value={newTokenName}
-              onChange={(e) => setNewTokenName(e.target.value)}
-              placeholder="Token name (e.g. vllm-cluster)"
-              className="flex-1"
-            />
-            <Select
-              value={newTokenScope}
-              onValueChange={(v) => setNewTokenScope(v as "read" | "admin")}
-            >
-              <SelectTrigger className="w-full sm:w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="read">read</SelectItem>
-                <SelectItem value="admin">admin</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={newTokenDays} onValueChange={setNewTokenDays}>
-              <SelectTrigger className="w-full sm:w-36">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="30">30 days</SelectItem>
-                <SelectItem value="90">90 days</SelectItem>
-                <SelectItem value="365">1 year</SelectItem>
-                <SelectItem value="0">No expiry</SelectItem>
-              </SelectContent>
-            </Select>
-            <Button type="submit" disabled={creatingToken || !newTokenName.trim()}>
-              <Plus className="size-3.5" strokeWidth={2} />
-              Create
-            </Button>
           </form>
+        </TabsContent>
 
-          {createdRawToken && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#3ec46d]/35 bg-[#3ec46d]/10 px-3.5 py-2.5">
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-[#3ec46d]">
-                  Copy token now — it will not be shown again
+        {/* 4. Storage Tab */}
+        <TabsContent value="storage">
+          <div className="glass divide-y divide-white/[0.08] rounded-2xl">
+            <div className="flex flex-wrap items-center justify-between gap-4 p-6">
+              <div className="space-y-1">
+                <h2 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+                  <HardDrive className="size-4 text-zinc-400" strokeWidth={1.75} />
+                  Content-addressed blob storage
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  Backend:{" "}
+                  <span className="font-mono text-zinc-200">
+                    {settings?.storage_type === "s3" ? "s3" : "local fs"}
+                  </span>{" "}
+                  — status{" "}
+                  <span className={settings?.storage_healthy ? "text-[#3ec46d]" : "text-[#ef4d4d]"}>
+                    {settings?.storage_healthy ? "healthy" : "unhealthy"}
+                  </span>
                 </p>
-                <p className="mt-0.5 break-all font-mono text-xs text-white">{createdRawToken}</p>
               </div>
+
               <Button
                 type="button"
                 variant="secondary"
                 size="sm"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(createdRawToken);
-                  setCopiedToken(true);
-                  window.setTimeout(() => setCopiedToken(false), 1800);
-                }}
+                disabled={runningGC}
+                onClick={() => void handleRunGC()}
               >
-                {copiedToken ? (
-                  <>
-                    <Check className="size-3.5 text-[#3ec46d]" strokeWidth={2} />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3.5" strokeWidth={1.75} />
-                    Copy
-                  </>
-                )}
+                {runningGC ? "Running GC..." : "Run blob GC"}
               </Button>
             </div>
-          )}
+
+            <div className="p-6 text-xs leading-relaxed text-zinc-400">
+              Garbage collection scans for SHA-256 blobs no longer referenced by any active or
+              historical snapshot and deletes them from storage.
+              {gcResult && (
+                <p className="mt-3 rounded-lg border border-white/[0.08] bg-[#0c0c0f] px-3.5 py-2.5 font-mono text-zinc-200">
+                  Removed {gcResult.deleted_blobs} unreferenced blob(s), reclaimed{" "}
+                  {formatBytes(gcResult.freed_bytes)}.
+                </p>
+              )}
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* 5. API Tokens Tab */}
+        <TabsContent value="tokens" className="space-y-6">
+          <div className="glass rounded-2xl p-6 space-y-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-medium text-zinc-100">Create client API token</h2>
+              <p className="text-xs text-zinc-400">
+                Scoped <code className="font-mono text-zinc-200">dw_</code> bearer tokens for{" "}
+                <code className="font-mono text-zinc-200">HF_TOKEN</code> authentication and
+                automation.
+              </p>
+            </div>
+
+            <form onSubmit={handleCreateToken} className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={newTokenName}
+                onChange={(e) => setNewTokenName(e.target.value)}
+                placeholder="Token label (e.g. vllm-cluster)"
+                className="flex-1"
+              />
+              <Select
+                value={newTokenScope}
+                onValueChange={(v) => setNewTokenScope(v as "read" | "admin")}
+              >
+                <SelectTrigger className="w-full sm:w-28">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="read">read</SelectItem>
+                  <SelectItem value="admin">admin</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={newTokenDays} onValueChange={setNewTokenDays}>
+                <SelectTrigger className="w-full sm:w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="30">30 days</SelectItem>
+                  <SelectItem value="90">90 days</SelectItem>
+                  <SelectItem value="365">1 year</SelectItem>
+                  <SelectItem value="0">No expiry</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button type="submit" disabled={creatingToken || !newTokenName.trim()}>
+                <Plus className="size-3.5" strokeWidth={2} />
+                Create
+              </Button>
+            </form>
+
+            {createdRawToken && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#3ec46d]/35 bg-[#3ec46d]/10 px-4 py-3">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-medium text-[#3ec46d]">
+                    Copy token now — it will not be shown again
+                  </p>
+                  <p className="break-all font-mono text-xs text-zinc-50">{createdRawToken}</p>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="xs"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(createdRawToken);
+                    setCopiedToken(true);
+                    window.setTimeout(() => setCopiedToken(false), 1800);
+                  }}
+                >
+                  {copiedToken ? (
+                    <>
+                      <Check className="size-3 text-[#3ec46d]" strokeWidth={2} />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3" strokeWidth={1.75} />
+                      Copy
+                    </>
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
 
           {tokens.length > 0 && (
-            <div className="overflow-hidden rounded-lg border border-white/[0.08]">
+            <div className="border-t border-white/[0.08]">
               <Table>
                 <TableHeader>
                   <TableRow className="hover:bg-transparent">
@@ -636,24 +700,23 @@ export function SettingsPage() {
                 <TableBody>
                   {tokens.map((tok) => (
                     <TableRow key={tok.id}>
-                      <TableCell className="text-xs font-medium text-white">{tok.name}</TableCell>
+                      <TableCell className="text-sm font-medium text-zinc-100">{tok.name}</TableCell>
                       <TableCell className="font-mono text-xs text-zinc-400">
                         {tok.prefix}••••
                       </TableCell>
                       <TableCell>
                         <Badge variant="outline">{tok.scope}</Badge>
                       </TableCell>
-                      <TableCell className="font-mono text-xs tabular-nums text-zinc-400">
+                      <TableCell className="text-xs text-zinc-400 tabular-nums">
                         {formatRelativeTime(tok.created_at)}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button
                           type="button"
                           variant="destructive"
-                          size="sm"
+                          size="xs"
                           disabled={revokingId === tok.id}
                           onClick={() => void handleRevokeToken(tok.id)}
-                          className="h-7 px-2.5 text-xs"
                         >
                           <Trash2 className="size-3" strokeWidth={1.75} />
                           Revoke
@@ -665,8 +728,8 @@ export function SettingsPage() {
               </Table>
             </div>
           )}
-        </CardContent>
-      </Card>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

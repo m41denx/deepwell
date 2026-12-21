@@ -14,7 +14,11 @@ const TableHeader = React.forwardRef<
   HTMLTableSectionElement,
   React.HTMLAttributes<HTMLTableSectionElement>
 >(({ className, ...props }, ref) => (
-  <thead ref={ref} className={cn("[&_tr]:border-b [&_tr]:border-white/[0.08]", className)} {...props} />
+  <thead
+    ref={ref}
+    className={cn("[&_tr]:border-b [&_tr]:border-white/[0.08]", className)}
+    {...props}
+  />
 ));
 TableHeader.displayName = "TableHeader";
 
@@ -24,7 +28,10 @@ const TableBody = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <tbody
     ref={ref}
-    className={cn("[&_tr:last-child]:border-0 [&_tr]:border-b [&_tr]:border-white/[0.06]", className)}
+    className={cn(
+      "[&_tr]:border-b [&_tr]:border-white/[0.06] [&_tr:last-child]:border-0",
+      className,
+    )}
     {...props}
   />
 ));
@@ -48,7 +55,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-9 px-4 text-left align-middle font-mono text-[11px] font-medium text-zinc-400 [&:has([role=checkbox])]:pr-0",
+      "h-9 px-3 text-left align-middle text-xs font-medium text-zinc-500 first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
       className,
     )}
     {...props}
@@ -62,7 +69,10 @@ const TableCell = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <td
     ref={ref}
-    className={cn("px-4 py-3 align-middle text-sm [&:has([role=checkbox])]:pr-0", className)}
+    className={cn(
+      "px-3 py-3 align-middle text-sm first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
+      className,
+    )}
     {...props}
   />
 ));

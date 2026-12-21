@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
 import { DeepwellMark } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -45,74 +44,82 @@ export function SetupPage({ onComplete }: SetupPageProps) {
   };
 
   return (
-    <div className="relative flex min-h-dvh items-center justify-center bg-[#09090b] p-4">
+    <div className="relative flex min-h-dvh items-center justify-center overflow-hidden bg-[#09090b] p-4">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[560px] overflow-hidden"
       >
-        <div className="grid-lines grid-backdrop-mask h-[520px] w-full" />
+        <div className="light-pool absolute inset-0" />
+        <div className="grid-lines grid-backdrop-mask h-full w-full" />
       </div>
 
-      <Card className="w-full max-w-sm">
-        <CardHeader className="space-y-3">
-          <DeepwellMark size="sm" />
+      <div className="glass relative z-10 w-full max-w-[380px] rounded-2xl p-6 sm:p-7">
+        <div className="space-y-4">
+          <DeepwellMark size="md" />
           <div className="space-y-1">
-            <CardTitle className="text-lg">Create administrator account</CardTitle>
-            <CardDescription>
-              First-run setup. Registration locks automatically after creation.
-            </CardDescription>
+            <h1 className="text-xl font-semibold tracking-tight text-zinc-50">
+              Create administrator account
+            </h1>
+            <p className="text-xs leading-relaxed text-zinc-400">
+              First-run setup for this registry. Registration closes automatically once created.
+            </p>
           </div>
-        </CardHeader>
-        <CardContent>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="setup-username">Username</Label>
-              <Input
-                id="setup-username"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-              />
-            </div>
+        </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="setup-password">Password</Label>
-              <Input
-                id="setup-password"
-                type="password"
-                autoComplete="new-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 8 characters"
-                required
-              />
-            </div>
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-username" className="text-xs text-zinc-300">
+              Username
+            </Label>
+            <Input
+              id="setup-username"
+              autoComplete="username"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              required
+            />
+          </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="setup-confirm">Confirm password</Label>
-              <Input
-                id="setup-confirm"
-                type="password"
-                autoComplete="new-password"
-                value={confirm}
-                onChange={(e) => setConfirm(e.target.value)}
-                required
-              />
-            </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-password" className="text-xs text-zinc-300">
+              Password
+            </Label>
+            <Input
+              id="setup-password"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 8 characters"
+              required
+            />
+          </div>
 
-            {error && (
-              <p className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-3 py-2 text-xs text-[#ef4d4d]">
-                {error}
-              </p>
-            )}
+          <div className="space-y-1.5">
+            <Label htmlFor="setup-confirm" className="text-xs text-zinc-300">
+              Confirm password
+            </Label>
+            <Input
+              id="setup-confirm"
+              type="password"
+              autoComplete="new-password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              required
+            />
+          </div>
 
-            <Button type="submit" disabled={submitting} className="w-full">
-              {submitting ? "Creating account..." : "Create admin account"}
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+          {error && (
+            <p className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-3 py-2 text-xs text-[#ef4d4d]">
+              {error}
+            </p>
+          )}
+
+          <Button type="submit" disabled={submitting} className="mt-2 h-10 w-full">
+            {submitting ? "Creating account..." : "Create administrator"}
+          </Button>
+        </form>
+      </div>
     </div>
   );
 }

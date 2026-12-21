@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
-  ArrowLeft,
   Check,
   Database,
   Download,
@@ -16,15 +15,16 @@ import {
   type SelectionSpec,
 } from "@/lib/api";
 import {
+  formatBytes,
   formatCompactNumber,
   shortSHA,
   type RepoKind,
 } from "@/lib/format";
 import { buildDefaultSelection, parseSelectionJSON } from "@/lib/selection";
 import { FileSelector } from "@/components/FileSelector";
+import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 
 interface InspectPageProps {
@@ -106,53 +106,18 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
       : `https://huggingface.co/${repoId}`;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button asChild variant="ghost" size="sm" className="-ml-2 text-zinc-400">
-          <Link href="/explore">
-            <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-            Back to Explore
-          </Link>
-        </Button>
-
-        <div className="flex items-center gap-2">
-          <Input
-            value={revisionDraft}
-            onChange={(e) => setRevisionDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                setRevision(revisionDraft.trim() || "main");
-              }
-            }}
-            className="h-8 w-36 font-mono text-xs"
-            placeholder="main"
-            aria-label="Revision"
-          />
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => setRevision(revisionDraft.trim() || "main")}
-          >
-            <RefreshCw className="size-3.5" strokeWidth={1.75} />
-            Load rev
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <a href={upstreamURL} target="_blank" rel="noreferrer">
-              HF Hub
-              <ExternalLink className="size-3" strokeWidth={1.75} />
-            </a>
-          </Button>
-        </div>
-      </div>
-
+    <div className="space-y-6">
       {loading ? (
-        <Card className="p-8 text-center text-sm text-zinc-400">
-          Inspecting <span className="font-mono text-zinc-200">{repoId}</span>@{revision}...
-        </Card>
+        <div className="space-y-4 py-10">
+          <div className="h-7 w-80 rounded bg-white/[0.06]" />
+          <div className="h-4 w-56 rounded bg-white/[0.04]" />
+          <p className="pt-2 text-xs text-zinc-500">
+            Fetching upstream tree for <span className="font-mono text-zinc-300">{repoId}</span>{" "}
+            ({revision})...
+          </p>
+        </div>
       ) : error && !data ? (
-        <Card className="border-[#ef4d4d]/30 bg-[#ef4d4d]/10 p-5">
+        <div className="rounded-xl border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 p-5">
           <p className="text-sm text-[#ef4d4d]">{error}</p>
           <Button
             type="button"
@@ -161,65 +126,95 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
             onClick={() => void loadInspect(revision)}
             className="mt-3"
           >
-            Retry
+            Retry inspection
           </Button>
-        </Card>
+        </div>
       ) : data ? (
         <>
-          <Card>
-            <CardContent className="p-5">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">
-                      {kind === "dataset" && <Database className="size-3" strokeWidth={1.75} />}
-                      {kind}
-                    </Badge>
-                    <Badge variant="outline">
-                      {data.tree.files.length} files
-                    </Badge>
-                    {data.info.sha && (
-                      <Badge variant="outline">{shortSHA(data.info.sha)}</Badge>
-                    )}
-                    {data.info.gated && (
-                      <Badge variant="warning">
-                        <Lock className="size-3" strokeWidth={1.75} />
-                        Gated
-                      </Badge>
-                    )}
-                    {data.existing_repo && (
-                      <Badge variant="success">
-                        <Check className="size-3" strokeWidth={2} />
-                        Already in Library
-                      </Badge>
-                    )}
-                  </div>
-
-                  <h1 className="mt-2.5 break-all font-mono text-lg font-semibold text-white sm:text-xl">
-                    {repoId}
-                  </h1>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-4 font-mono text-xs text-zinc-400 tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <Download className="size-3.5 text-zinc-500" strokeWidth={1.75} />
-                      {formatCompactNumber(data.info.downloads)} downloads
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <Heart className="size-3.5 text-zinc-500" strokeWidth={1.75} />
-                      {formatCompactNumber(data.info.likes)} likes
-                    </span>
-                    {data.info.pipeline_tag && <span>{data.info.pipeline_tag}</span>}
-                  </div>
-                </div>
-
+          {/* Unboxed Architectural Header */}
+          <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 lg:flex-row lg:items-end lg:justify-between">
+            <div className="min-w-0 space-y-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary" className="capitalize">
+                  {kind === "dataset" && <Database className="size-3" strokeWidth={1.75} />}
+                  {kind}
+                </Badge>
+                {data.info.pipeline_tag && (
+                  <Badge variant="outline">{data.info.pipeline_tag}</Badge>
+                )}
+                {data.info.sha && (
+                  <Badge variant="outline" className="font-mono">
+                    {shortSHA(data.info.sha)}
+                  </Badge>
+                )}
+                {data.info.gated && (
+                  <Badge variant="warning">
+                    <Lock className="size-3" strokeWidth={1.75} />
+                    Gated
+                  </Badge>
+                )}
                 {data.existing_repo && (
-                  <Button asChild variant="secondary" size="sm">
-                    <Link href={`/library/${data.existing_repo.id}`}>Open in Library</Link>
-                  </Button>
+                  <Badge variant="success">
+                    <Check className="size-3" strokeWidth={2.2} />
+                    In library
+                  </Badge>
                 )}
               </div>
-            </CardContent>
-          </Card>
+
+              <h1 className="min-w-0">
+                <RepoName repoId={repoId} size="lg" className="flex-wrap" />
+              </h1>
+
+              <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-400 tabular-nums">
+                <span>{data.tree.files.length} files</span>
+                <span>{formatBytes(data.tree.total_size)} total</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Download className="size-3.5 text-zinc-500" strokeWidth={1.75} />
+                  {formatCompactNumber(data.info.downloads)} downloads
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <Heart className="size-3.5 text-zinc-500" strokeWidth={1.75} />
+                  {formatCompactNumber(data.info.likes)} likes
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {data.existing_repo && (
+                <Button asChild variant="secondary" size="sm">
+                  <Link href={`/library/${data.existing_repo.id}`}>Open in library</Link>
+                </Button>
+              )}
+              <Input
+                value={revisionDraft}
+                onChange={(e) => setRevisionDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    setRevision(revisionDraft.trim() || "main");
+                  }
+                }}
+                className="h-8 w-32 font-mono text-xs"
+                placeholder="main"
+                aria-label="Revision"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setRevision(revisionDraft.trim() || "main")}
+              >
+                <RefreshCw className="size-3.5" strokeWidth={1.75} />
+                Load rev
+              </Button>
+              <Button asChild variant="outline" size="sm">
+                <a href={upstreamURL} target="_blank" rel="noreferrer">
+                  HF Hub
+                  <ExternalLink className="size-3" strokeWidth={1.75} />
+                </a>
+              </Button>
+            </div>
+          </div>
 
           {error && (
             <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">

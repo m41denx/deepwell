@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   Download,
   GitCommitHorizontal,
@@ -30,11 +29,11 @@ import {
 import { parseSelectionJSON } from "@/lib/selection";
 import { useSSE } from "@/lib/sse";
 import { FileSelector } from "@/components/FileSelector";
+import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
 import { UseModelModal, UseModelPanel } from "@/components/UseModelModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import {
@@ -260,17 +259,22 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
   };
 
   if (loading) {
-    return <Card className="p-8 text-center text-sm text-zinc-400">Loading repository...</Card>;
+    return (
+      <div className="space-y-4 py-10">
+        <div className="h-7 w-72 rounded bg-white/[0.06]" />
+        <div className="h-4 w-48 rounded bg-white/[0.04]" />
+      </div>
+    );
   }
 
   if (!detail) {
     return (
-      <Card className="p-6">
+      <div className="glass rounded-xl p-6">
         <p className="text-sm text-[#ef4d4d]">{error ?? "Repository not found"}</p>
         <Button asChild variant="secondary" size="sm" className="mt-4">
-          <Link href="/library">Back to Library</Link>
+          <Link href="/library">Return to library</Link>
         </Button>
-      </Card>
+      </div>
     );
   }
 
@@ -278,14 +282,39 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
   const presentCount = detail.files.filter((f) => f.state === "present").length;
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button asChild variant="ghost" size="sm" className="-ml-2 text-zinc-400">
-          <Link href="/library">
-            <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-            Back to Library
-          </Link>
-        </Button>
+    <div className="space-y-6">
+      {/* Unboxed Architectural Header */}
+      <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 lg:flex-row lg:items-end lg:justify-between">
+        <div className="min-w-0 space-y-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary" className="capitalize">
+              {repo.kind}
+            </Badge>
+            <StatusBadge status={repo.status} />
+            <Badge variant="outline">
+              {repo.origin === "pull_through" ? "Pull-through" : "Curated"}
+            </Badge>
+            {repo.local_sha && (
+              <Badge variant="outline" className="font-mono">
+                {shortSHA(repo.local_sha)}
+              </Badge>
+            )}
+          </div>
+
+          <h1 className="min-w-0">
+            <RepoName repoId={repo.repo_id} size="lg" className="flex-wrap" />
+          </h1>
+
+          <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-400 tabular-nums">
+            <span>
+              {presentCount} of {detail.files.length} files stored ({formatBytes(repo.stored_bytes)})
+            </span>
+            <span>Schedule: {scheduleLabel(repo.schedule_cron, repo.sync_enabled)}</span>
+            <span>
+              Last sync: {repo.last_synced_at ? formatRelativeTime(repo.last_synced_at) : "Never"}
+            </span>
+          </div>
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => setUseModalOpen(true)}>
@@ -294,7 +323,7 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
           </Button>
           <Button
             type="button"
-            variant="secondary"
+            variant="outline"
             size="sm"
             disabled={dryRunning}
             onClick={() => void handleDryRun()}
@@ -314,42 +343,14 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
         </div>
       </div>
 
-      {/* Header Summary Card */}
-      <Card>
-        <CardContent className="p-5">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{repo.kind}</Badge>
-            <StatusBadge status={repo.status} />
-            <Badge variant="outline">
-              {repo.origin === "pull_through" ? "pull-through" : "curated"}
-            </Badge>
-            {repo.local_sha && <Badge variant="outline">{shortSHA(repo.local_sha)}</Badge>}
-          </div>
-
-          <h1 className="mt-2.5 break-all font-mono text-lg font-semibold text-white sm:text-xl">
-            {repo.repo_id}
-          </h1>
-
-          <div className="mt-2 flex flex-wrap items-center gap-4 font-mono text-xs text-zinc-400 tabular-nums">
-            <span>
-              {presentCount}/{detail.files.length} files stored ({formatBytes(repo.stored_bytes)})
-            </span>
-            <span>schedule: {scheduleLabel(repo.schedule_cron, repo.sync_enabled)}</span>
-            <span>
-              last sync: {repo.last_synced_at ? formatRelativeTime(repo.last_synced_at) : "never"}
-            </span>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Takedown / Preservation Banners */}
+      {/* Preservation & Review Banners */}
       {repo.status === "upstream_gone" && (
-        <div className="flex items-start gap-3 rounded-lg border border-[#eab308]/35 bg-[#eab308]/10 px-4 py-3 text-sm text-[#eab308]">
+        <div className="flex items-start gap-3 rounded-xl border border-[#eab308]/30 bg-[#eab308]/10 px-4 py-3.5 text-sm text-[#eab308]">
           <ShieldAlert className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-          <div>
-            <p className="font-medium">Upstream unavailable — local snapshot preserved</p>
-            <p className="mt-0.5 text-xs text-zinc-300">
-              Upstream returned 404/451. All locally mirrored blobs remain intact and servable via
+          <div className="space-y-0.5">
+            <p className="font-medium">Upstream removed — local snapshot preserved</p>
+            <p className="text-xs text-zinc-300">
+              Upstream returned 404 or 451. Locally mirrored blobs remain intact and servable over
               HF_ENDPOINT.
             </p>
           </div>
@@ -357,14 +358,14 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
       )}
 
       {repo.status === "soft_takedown_review" && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#eab308]/35 bg-[#eab308]/10 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#eab308]/30 bg-[#eab308]/10 px-4 py-3.5">
           <div className="flex items-start gap-3 text-sm text-[#eab308]">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} />
-            <div>
+            <div className="space-y-0.5">
               <p className="font-medium">Soft-takedown review required</p>
-              <p className="mt-0.5 text-xs text-zinc-300">
-                A new upstream commit dropped previously mirrored selected files. The active ref is
-                held at the last known-good snapshot until you approve advancing.
+              <p className="text-xs text-zinc-300">
+                A new upstream commit dropped previously mirrored files. The active ref is held at
+                the last known-good snapshot until approved.
               </p>
             </div>
           </div>
@@ -391,31 +392,28 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
         </div>
       )}
 
-      {/* Dry-run diff card */}
+      {/* Dry-Run Result */}
       {dryRunResult && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle>Dry-run result</CardTitle>
-            <CardDescription className="font-mono">
-              local {shortSHA(dryRunResult.local_sha || "none")} → upstream{" "}
+        <div className="glass rounded-xl p-4 space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-200">Dry-run comparison</span>
+            <span className="font-mono text-xs text-zinc-400">
+              {shortSHA(dryRunResult.local_sha || "none")} to{" "}
               {shortSHA(dryRunResult.upstream_sha || "none")}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-1.5 font-mono text-xs text-zinc-300">
-            <p>
-              Status:{" "}
-              {dryRunResult.up_to_date
-                ? "Up to date"
-                : `${dryRunResult.files_to_download.length} files to download (${formatBytes(dryRunResult.bytes_to_download)}), ${dryRunResult.reused_files.length} reused`}
+            </span>
+          </div>
+          <p className="text-xs text-zinc-300 tabular-nums">
+            {dryRunResult.up_to_date
+              ? "Repository is up to date with upstream."
+              : `${dryRunResult.files_to_download.length} file(s) to download (${formatBytes(dryRunResult.bytes_to_download)}), ${dryRunResult.reused_files.length} reused.`}
+          </p>
+          {dryRunResult.soft_takedown_warning && (
+            <p className="text-xs text-[#eab308]">
+              Warning: {dryRunResult.dropped_files.length} previously mirrored file(s) are missing
+              upstream.
             </p>
-            {dryRunResult.soft_takedown_warning && (
-              <p className="text-[#eab308]">
-                Warning: {dryRunResult.dropped_files.length} previously mirrored file(s) dropped
-                upstream.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+          )}
+        </div>
       )}
 
       {/* Detail Tabs */}
@@ -423,41 +421,36 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
         <TabsList>
           <TabsTrigger value="overview">Overview &amp; Use</TabsTrigger>
           <TabsTrigger value="files">Files ({detail.files.length})</TabsTrigger>
-          <TabsTrigger value="sync">Sync, Selection &amp; Snapshots</TabsTrigger>
+          <TabsTrigger value="selection">Selection &amp; Policy</TabsTrigger>
+          <TabsTrigger value="snapshots">Snapshots ({detail.snapshots.length})</TabsTrigger>
         </TabsList>
 
         {/* Overview Tab */}
-        <TabsContent value="overview" className="space-y-4">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle>Use this {repo.kind}</CardTitle>
-              <CardDescription>
-                Copyable commands pre-filled with your Deepwell endpoint and mirrored files.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <UseModelPanel repo={repo} files={detail.files} publicUrl={detail.public_url} />
-            </CardContent>
-          </Card>
+        <TabsContent value="overview" className="space-y-8">
+          <section className="space-y-3">
+            <div>
+              <h2 className="text-sm font-medium text-zinc-100">Client commands</h2>
+              <p className="text-xs text-zinc-400">
+                Pre-filled with your Deepwell endpoint and mirrored files.
+              </p>
+            </div>
+            <UseModelPanel repo={repo} files={detail.files} publicUrl={detail.public_url} />
+          </section>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle>Model / Dataset Card (README.md)</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {detail.readme ? (
-                <pre className="max-h-[480px] overflow-auto rounded-lg border border-white/[0.08] bg-[#070709] p-4 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
-                  {detail.readme}
-                </pre>
-              ) : (
-                <p className="text-xs text-zinc-500">No README cached for this snapshot.</p>
-              )}
-            </CardContent>
-          </Card>
+          <section className="space-y-3 border-t border-white/[0.08] pt-6">
+            <h2 className="text-sm font-medium text-zinc-100">README.md</h2>
+            {detail.readme ? (
+              <pre className="max-h-[520px] overflow-auto rounded-xl border border-white/[0.08] bg-[#0c0c0f] p-5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+                {detail.readme}
+              </pre>
+            ) : (
+              <p className="text-xs text-zinc-500">No README cached for this snapshot.</p>
+            )}
+          </section>
         </TabsContent>
 
         {/* Files Tab */}
-        <TabsContent value="files" className="space-y-3">
+        <TabsContent value="files" className="space-y-4">
           <div className="flex flex-col gap-2 sm:flex-row">
             <div className="relative flex-1">
               <Search
@@ -472,12 +465,12 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
               />
             </div>
             <Select value={fileStateFilter} onValueChange={setFileStateFilter}>
-              <SelectTrigger className="w-full sm:w-40">
+              <SelectTrigger className="w-full sm:w-44">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">All states</SelectItem>
-                <SelectItem value="present">Present</SelectItem>
+                <SelectItem value="present">Stored</SelectItem>
                 <SelectItem value="remote">Remote</SelectItem>
                 <SelectItem value="downloading">Downloading</SelectItem>
                 <SelectItem value="failed">Failed</SelectItem>
@@ -485,7 +478,7 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
             </Select>
           </div>
 
-          <Card className="overflow-hidden">
+          <div className="border-t border-white/[0.08]">
             <Table>
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
@@ -511,17 +504,19 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
                         {file.path}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline">{file.category || "other"}</Badge>
+                        <Badge variant="outline" className="font-mono text-[10px]">
+                          {file.category || "other"}
+                        </Badge>
                       </TableCell>
                       <TableCell>
-                        <StatusBadge status={file.state} />
+                        <StatusBadge status={file.state} appearance="inline" />
                       </TableCell>
-                      <TableCell className="font-mono text-xs tabular-nums text-zinc-400">
+                      <TableCell className="font-mono text-xs text-zinc-400 tabular-nums">
                         {formatBytes(file.size)}
                       </TableCell>
                       <TableCell className="text-right">
                         {file.state === "present" ? (
-                          <Button asChild variant="secondary" size="sm" className="h-7 px-2.5 text-xs">
+                          <Button asChild variant="secondary" size="xs">
                             <a href={downloadURL} download>
                               <Download className="size-3" strokeWidth={1.75} />
                               Download
@@ -531,10 +526,9 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
                           <Button
                             type="button"
                             variant="outline"
-                            size="sm"
+                            size="xs"
                             disabled={pullingPath === file.path}
                             onClick={() => void handlePullSingleFile(file.path)}
-                            className="h-7 px-2.5 text-xs"
                           >
                             {pullingPath === file.path ? "Queueing..." : "Pull file"}
                           </Button>
@@ -545,11 +539,11 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
                 })}
               </TableBody>
             </Table>
-          </Card>
+          </div>
         </TabsContent>
 
-        {/* Sync, Selection & Snapshots Tab */}
-        <TabsContent value="sync" className="space-y-5">
+        {/* Selection & Policy Tab */}
+        <TabsContent value="selection">
           <FileSelector
             tree={detail.classified}
             selection={selection}
@@ -570,116 +564,118 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
             allowPullThroughUnselected={allowPullThroughUnselected}
             onAllowPullThroughUnselectedChange={setAllowPullThroughUnselected}
           />
+        </TabsContent>
 
-          {/* Snapshots History */}
-          <Card className="overflow-hidden">
-            <CardHeader className="pb-3">
-              <CardTitle className="flex items-center gap-2">
+        {/* Snapshots & Danger Zone Tab */}
+        <TabsContent value="snapshots" className="space-y-10">
+          <section className="space-y-3">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
                 <GitCommitHorizontal className="size-4 text-zinc-400" strokeWidth={1.75} />
-                Snapshots ({detail.snapshots.length})
-              </CardTitle>
-              <CardDescription>
-                Historical commits preserved in SQLite. Roll back the active ref or delete older
-                snapshots before running Blob GC.
-              </CardDescription>
-            </CardHeader>
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Commit SHA</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Captured</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {detail.snapshots.map((snap) => {
-                  const isActive = activeRef?.snapshot_id === snap.id;
-                  const isPending = activeRef?.pending_snapshot_id === snap.id;
-                  return (
-                    <TableRow key={snap.id}>
-                      <TableCell className="font-mono text-xs text-zinc-200">
-                        {shortSHA(snap.commit_sha)}
-                      </TableCell>
-                      <TableCell>
-                        {isActive && <Badge variant="success">Active</Badge>}
-                        {isPending && <Badge variant="warning">Pending review</Badge>}
-                        {!isActive && !isPending && <Badge variant="outline">Historical</Badge>}
-                      </TableCell>
-                      <TableCell className="font-mono text-xs tabular-nums text-zinc-400">
-                        {formatRelativeTime(snap.created_at)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {!isActive && (
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              variant="secondary"
-                              size="sm"
-                              disabled={snapshotBusyId === snap.id}
-                              onClick={() => void handleRollback(snap.id)}
-                              className="h-7 px-2.5 text-xs"
-                            >
-                              <RotateCcw className="size-3" strokeWidth={1.75} />
-                              Rollback
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="destructive"
-                              size="sm"
-                              disabled={snapshotBusyId === snap.id}
-                              onClick={() => void handleDeleteSnapshot(snap.id)}
-                              className="h-7 px-2.5 text-xs"
-                            >
-                              <Trash2 className="size-3" strokeWidth={1.75} />
-                              Delete
-                            </Button>
-                          </div>
-                        )}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </Card>
+                Captured snapshots
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Historical commits preserved in SQLite. Roll back the active ref or remove old
+                snapshots before running storage GC.
+              </p>
+            </div>
 
-          {/* Danger Zone */}
-          <Card className="border-[#ef4d4d]/25">
-            <CardHeader className="pb-3">
-              <CardTitle className="text-[#ef4d4d]">Delete repository</CardTitle>
-              <CardDescription>
+            <div className="border-t border-white/[0.08]">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Commit SHA</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Captured</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detail.snapshots.map((snap) => {
+                    const isActive = activeRef?.snapshot_id === snap.id;
+                    const isPending = activeRef?.pending_snapshot_id === snap.id;
+                    return (
+                      <TableRow key={snap.id}>
+                        <TableCell className="font-mono text-xs text-zinc-200">
+                          {shortSHA(snap.commit_sha)}
+                        </TableCell>
+                        <TableCell>
+                          {isActive && <Badge variant="success">Active</Badge>}
+                          {isPending && <Badge variant="warning">Pending review</Badge>}
+                          {!isActive && !isPending && <Badge variant="outline">Historical</Badge>}
+                        </TableCell>
+                        <TableCell className="text-xs text-zinc-400 tabular-nums">
+                          {formatRelativeTime(snap.created_at)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {!isActive && (
+                            <div className="inline-flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                size="xs"
+                                disabled={snapshotBusyId === snap.id}
+                                onClick={() => void handleRollback(snap.id)}
+                              >
+                                <RotateCcw className="size-3" strokeWidth={1.75} />
+                                Rollback
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="destructive"
+                                size="xs"
+                                disabled={snapshotBusyId === snap.id}
+                                onClick={() => void handleDeleteSnapshot(snap.id)}
+                              >
+                                <Trash2 className="size-3" strokeWidth={1.75} />
+                                Delete
+                              </Button>
+                            </div>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </section>
+
+          <section className="max-w-xl space-y-4 border-t border-[#ef4d4d]/25 pt-6">
+            <div className="space-y-1">
+              <h2 className="text-sm font-medium text-[#ef4d4d]">Delete repository</h2>
+              <p className="text-xs text-zinc-400">
                 Type <span className="font-mono text-zinc-200">{repo.repo_id}</span> to confirm
-                removing this repository from Deepwell.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <label className="flex cursor-pointer items-center gap-2.5 text-xs text-zinc-300">
-                <Checkbox
-                  checked={deleteBlobs}
-                  onCheckedChange={(v) => setDeleteBlobs(Boolean(v))}
-                />
-                <span>Also run Blob GC to delete unreferenced blobs from storage immediately</span>
-              </label>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <Input
-                  value={deleteConfirmText}
-                  onChange={(e) => setDeleteConfirmText(e.target.value)}
-                  placeholder={repo.repo_id}
-                  className="font-mono text-xs"
-                />
-                <Button
-                  type="button"
-                  variant="destructive"
-                  disabled={deletingRepo || deleteConfirmText.trim() !== repo.repo_id}
-                  onClick={() => void handleDeleteRepo()}
-                >
-                  <Trash2 className="size-3.5" strokeWidth={1.75} />
-                  {deletingRepo ? "Deleting..." : "Delete repository"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+                removing this mirror from Deepwell.
+              </p>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2.5 text-xs text-zinc-300">
+              <Checkbox
+                checked={deleteBlobs}
+                onCheckedChange={(v) => setDeleteBlobs(Boolean(v))}
+              />
+              <span>Run storage GC immediately to remove unreferenced blobs</span>
+            </label>
+
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input
+                value={deleteConfirmText}
+                onChange={(e) => setDeleteConfirmText(e.target.value)}
+                placeholder={repo.repo_id}
+                className="font-mono text-xs"
+              />
+              <Button
+                type="button"
+                variant="destructive"
+                disabled={deletingRepo || deleteConfirmText.trim() !== repo.repo_id}
+                onClick={() => void handleDeleteRepo()}
+              >
+                <Trash2 className="size-3.5" strokeWidth={1.75} />
+                {deletingRepo ? "Deleting..." : "Delete repository"}
+              </Button>
+            </div>
+          </section>
         </TabsContent>
       </Tabs>
 

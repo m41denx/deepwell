@@ -97,12 +97,12 @@ export function UseModelPanel({ repo, files, publicUrl }: UseModelPanelProps) {
 
   return (
     <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-      <TabsList className="flex h-auto flex-wrap justify-start gap-1">
+      <TabsList className="inline-flex h-auto flex-wrap justify-start gap-1">
         {tabs.map((tab) => (
-          <TabsTrigger key={tab.id} value={tab.id} className="font-mono text-xs">
+          <TabsTrigger key={tab.id} value={tab.id} className="text-xs">
             <span>{tab.label}</span>
             {tab.badge && (
-              <Badge variant="success" className="ml-1 px-1.5 py-0 text-[10px]">
+              <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
                 {tab.badge}
               </Badge>
             )}
@@ -111,18 +111,15 @@ export function UseModelPanel({ repo, files, publicUrl }: UseModelPanelProps) {
       </TabsList>
 
       {tabs.map((tab) => (
-        <TabsContent key={tab.id} value={tab.id}>
-          <div className="overflow-hidden rounded-lg border border-white/10 bg-[#070709]">
+        <TabsContent key={tab.id} value={tab.id} className="mt-3">
+          <div className="overflow-hidden rounded-xl border border-white/[0.09] bg-[#0c0c0f]">
             <div className="flex items-center justify-between gap-2 border-b border-white/[0.07] px-3.5 py-2">
-              <span className="truncate font-mono text-[11px] text-zinc-400">
-                {tab.description}
-              </span>
+              <span className="truncate text-xs text-zinc-400">{tab.description}</span>
               <Button
                 type="button"
                 variant="secondary"
-                size="sm"
+                size="xs"
                 onClick={() => void handleCopy(tab.id, tab.code)}
-                className="h-7 px-2.5 font-mono text-[11px]"
               >
                 {copiedId === tab.id ? (
                   <>
@@ -137,7 +134,7 @@ export function UseModelPanel({ repo, files, publicUrl }: UseModelPanelProps) {
                 )}
               </Button>
             </div>
-            <pre className="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-zinc-200">
+            <pre className="overflow-x-auto p-4 font-mono text-[12.5px] leading-relaxed text-zinc-200">
               <code>{tab.code}</code>
             </pre>
           </div>
@@ -167,7 +164,7 @@ export function UseModelModal({
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Use this {repo.kind}</DialogTitle>
-          <DialogDescription className="font-mono">{repo.repo_id}</DialogDescription>
+          <DialogDescription>{repo.repo_id}</DialogDescription>
         </DialogHeader>
         <UseModelPanel repo={repo} files={files} publicUrl={publicUrl} />
       </DialogContent>

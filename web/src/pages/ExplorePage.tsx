@@ -17,9 +17,10 @@ import {
   parseHFInput,
   type RepoKind,
 } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -116,12 +117,13 @@ export function ExplorePage() {
   };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">Explore</h1>
-          <p className="text-xs text-zinc-400">
-            Search upstream Hugging Face repositories or open any repo ID / URL directly.
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Explore</h1>
+          <p className="text-sm text-zinc-400">
+            Search Hugging Face repositories or paste an ID or URL to inspect files before cloning.
           </p>
         </div>
 
@@ -142,12 +144,12 @@ export function ExplorePage() {
         </Tabs>
       </div>
 
-      {/* Search & Filter Toolbar */}
-      <Card className="p-4 space-y-3">
+      {/* Unboxed Search & Filter Controls */}
+      <div className="space-y-3">
         <form onSubmit={handleSubmit} className="flex flex-col gap-2 sm:flex-row">
           <div className="relative flex-1">
             <Search
-              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500"
+              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500"
               strokeWidth={1.75}
             />
             <Input
@@ -155,11 +157,11 @@ export function ExplorePage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search Hugging Face or paste org/repo or https://huggingface.co/..."
-              className="pl-9"
+              className="h-10 pl-10"
             />
           </div>
           <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="w-full sm:w-44">
+            <SelectTrigger className="h-10 w-full sm:w-44">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
@@ -170,11 +172,11 @@ export function ExplorePage() {
               ))}
             </SelectContent>
           </Select>
-          <Button type="submit" className="shrink-0">
+          <Button type="submit" size="lg" className="shrink-0">
             {parsedDirect ? (
               <>
                 Inspect
-                <ArrowUpRight className="size-3.5" strokeWidth={2} />
+                <ArrowUpRight className="size-4" strokeWidth={2} />
               </>
             ) : (
               "Search"
@@ -182,36 +184,52 @@ export function ExplorePage() {
           </Button>
         </form>
 
-        {kind === "model" && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {QUICK_FILTERS.map((f) => {
-              const selected = activeFilter === f.id;
-              return (
-                <Button
-                  key={f.id || "all"}
-                  type="button"
-                  size="sm"
-                  variant={selected ? "default" : "secondary"}
-                  onClick={() => setActiveFilter(f.id)}
-                  className="h-7 px-2.5 font-mono text-xs"
-                >
-                  {f.label}
-                </Button>
-              );
-            })}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {kind === "model" ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {QUICK_FILTERS.map((f) => {
+                const selected = activeFilter === f.id;
+                return (
+                  <button
+                    key={f.id || "all"}
+                    type="button"
+                    aria-selected={selected}
+                    onClick={() => setActiveFilter(f.id)}
+                    className={cn(
+                      "cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                      selected
+                        ? "bg-zinc-100 text-zinc-950"
+                        : "matte text-zinc-400 hover:text-zinc-100",
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {!loading && !error && (
+            <span className="text-xs text-zinc-500 tabular-nums">
+              {items.length} {items.length === 1 ? "repository" : "repositories"}
+            </span>
+          )}
+        </div>
 
         {parsedDirect && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/12 bg-white/[0.04] px-3.5 py-2.5 text-xs">
-            <span className="text-zinc-300">
-              Open repository directly:{" "}
-              <span className="font-mono font-medium text-white">{parsedDirect.repoId}</span>
+          <div className="glass flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2 text-zinc-300">
+              <span>Direct repository match</span>
+              <RepoName repoId={parsedDirect.repoId} />
               {parsedDirect.revision && (
-                <span className="ml-1 font-mono text-zinc-400">@{parsedDirect.revision}</span>
+                <Badge variant="outline" className="font-mono">
+                  {parsedDirect.revision}
+                </Badge>
               )}
-            </span>
-            <Button asChild size="sm" className="h-7 px-3 text-xs">
+            </div>
+            <Button asChild size="sm">
               <Link href={inspectRouteFor(parsedDirect.kind ?? kind, parsedDirect.repoId)}>
                 Inspect files
                 <ArrowUpRight className="size-3.5" strokeWidth={2} />
@@ -219,7 +237,7 @@ export function ExplorePage() {
             </Button>
           </div>
         )}
-      </Card>
+      </div>
 
       {error && (
         <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
@@ -227,25 +245,34 @@ export function ExplorePage() {
         </div>
       )}
 
-      {/* Hangar-style dense scannable results list */}
-      <Card className="overflow-hidden">
+      {/* Unboxed Hairline Registry List */}
+      <div className="border-t border-white/[0.08]">
+        {/* Desktop Column Labels */}
+        <div className="hidden grid-cols-[minmax(0,1fr)_210px_140px_28px] items-center gap-4 border-b border-white/[0.07] py-2.5 text-xs font-medium text-zinc-500 md:grid">
+          <span>Repository</span>
+          <span>Format &amp; task</span>
+          <span className="text-right">Activity</span>
+          <span />
+        </div>
+
         {loading ? (
           <div className="divide-y divide-white/[0.06]">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="flex items-center justify-between px-4 py-3.5">
+              <div key={i} className="flex items-center justify-between py-4">
                 <div className="space-y-2">
-                  <div className="h-4 w-56 rounded bg-white/[0.06]" />
-                  <div className="h-3 w-36 rounded bg-white/[0.04]" />
+                  <div className="h-4 w-64 rounded bg-white/[0.06]" />
+                  <div className="h-3 w-40 rounded bg-white/[0.04]" />
                 </div>
-                <div className="h-3 w-24 rounded bg-white/[0.04]" />
+                <div className="h-3.5 w-28 rounded bg-white/[0.04]" />
               </div>
             ))}
           </div>
         ) : items.length === 0 ? (
-          <div className="py-14 text-center">
-            <p className="text-sm text-zinc-300">No repositories matched your query.</p>
+          <div className="py-16 text-center">
+            <p className="text-sm font-medium text-zinc-200">No repositories matched this query.</p>
             <p className="mt-1 text-xs text-zinc-500">
-              Paste an exact <span className="font-mono text-zinc-300">org/repo</span> ID above to inspect it directly.
+              Paste an exact <span className="font-mono text-zinc-300">org/repo</span> identifier
+              above to inspect its file tree directly.
             </p>
           </div>
         ) : (
@@ -261,16 +288,15 @@ export function ExplorePage() {
                 <li key={`${repoKind}:${repo.id}`}>
                   <Link
                     href={inspectRouteFor(repoKind, repo.id)}
-                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-white/[0.03]"
+                    className="group -mx-3 grid grid-cols-1 items-center gap-3 rounded-lg px-3 py-3.5 transition-colors hover:bg-white/[0.03] md:grid-cols-[minmax(0,1fr)_210px_140px_28px]"
                   >
-                    <div className="min-w-0 flex-1">
+                    {/* Repo Identity */}
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         {repoKind === "dataset" && (
-                          <Database className="size-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
+                          <Database className="size-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
                         )}
-                        <span className="truncate font-mono text-sm font-medium text-white">
-                          {repo.id}
-                        </span>
+                        <RepoName repoId={repo.id} />
                         {isMirrored && (
                           <Badge variant="success" className="px-1.5 py-0 text-[10px]">
                             <Check className="size-2.5" strokeWidth={2.5} />
@@ -285,40 +311,46 @@ export function ExplorePage() {
                         )}
                       </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
-                        {repo.pipeline_tag && (
-                          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-                            {repo.pipeline_tag}
-                          </Badge>
-                        )}
-                        {notableTags.map((tag) => (
-                          <Badge key={tag} variant="outline" className="px-1.5 py-0 text-[10px]">
-                            {tag}
-                          </Badge>
-                        ))}
-                        {repo.license && (
-                          <span className="font-mono text-[11px] text-zinc-500">
-                            {repo.license}
-                          </span>
-                        )}
+                      <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+                        {repo.license && <span>{repo.license}</span>}
                         {repo.last_modified && (
-                          <span className="font-mono text-[11px] text-zinc-500">
-                            · updated {formatRelativeTime(repo.last_modified)}
-                          </span>
+                          <span>Updated {formatRelativeTime(repo.last_modified)}</span>
                         )}
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-4 font-mono text-xs tabular-nums text-zinc-400">
-                      <span className="inline-flex items-center gap-1" title="Downloads">
+                    {/* Format & Task */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {notableTags.map((tag) => (
+                        <Badge key={tag} variant="outline" className="font-mono text-[10px]">
+                          {tag}
+                        </Badge>
+                      ))}
+                      {repo.pipeline_tag && (
+                        <Badge variant="secondary" className="text-[11px]">
+                          {repo.pipeline_tag}
+                        </Badge>
+                      )}
+                    </div>
+
+                    {/* Downloads & Likes */}
+                    <div className="flex items-center gap-4 text-xs text-zinc-400 tabular-nums md:justify-end">
+                      <span className="inline-flex items-center gap-1.5" title="Downloads">
                         <Download className="size-3.5 text-zinc-500" strokeWidth={1.75} />
                         {formatCompactNumber(repo.downloads)}
                       </span>
-                      <span className="inline-flex items-center gap-1" title="Likes">
+                      <span className="inline-flex items-center gap-1.5" title="Likes">
                         <Heart className="size-3.5 text-zinc-500" strokeWidth={1.75} />
                         {formatCompactNumber(repo.likes)}
                       </span>
-                      <ArrowUpRight className="size-4 text-zinc-500" strokeWidth={1.75} />
+                    </div>
+
+                    {/* Action Indicator */}
+                    <div className="hidden justify-end md:flex">
+                      <ArrowUpRight
+                        className="size-4 text-zinc-600 transition-colors group-hover:text-zinc-200"
+                        strokeWidth={1.75}
+                      />
                     </div>
                   </Link>
                 </li>
@@ -326,7 +358,7 @@ export function ExplorePage() {
             })}
           </ul>
         )}
-      </Card>
+      </div>
     </div>
   );
 }
