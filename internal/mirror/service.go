@@ -1657,8 +1657,10 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 			})
 			finished := time.Now().UTC()
 			job.Status = db.JobStatusCompleted
+			job.Phase = db.JobPhaseCompleted
 			job.SummaryJSON = string(summary)
 			job.FinishedAt = &finished
+			s.unregisterJob(job.ID, repo.ID)
 			_ = s.db.WithContext(bgCtx).Save(&job).Error
 			s.publishJob(job)
 			return
@@ -2434,6 +2436,7 @@ func (s *Service) completeSyncSuccess(
 	job.SummaryJSON = string(summary)
 	job.FinishedAt = &finished
 	job.Repository = repo
+	s.unregisterJob(job.ID, repo.ID)
 	_ = s.db.WithContext(ctx).Save(job).Error
 	s.publishJob(*job)
 
@@ -2515,16 +2518,16 @@ func (s *Service) finalizeJobFailed(ctx context.Context, job *db.SyncJob, repo *
 		job.ErrorMessage = err.Error()
 	}
 	job.FinishedAt = &now
-	_ = s.db.WithContext(ctx).Save(job).Error
-	s.publishJob(*job)
-	slog.Error("sync job failed", "job_id", job.ID, "repo_id", job.RepositoryID, "error", job.ErrorMessage)
-
 	if repo != nil {
 		_ = s.db.WithContext(ctx).Model(&db.Repository{}).Where("id = ?", repo.ID).Updates(map[string]any{
 			"status":     db.RepoStatusError,
 			"last_error": job.ErrorMessage,
 		}).Error
 	}
+	s.unregisterJob(job.ID, job.RepositoryID)
+	_ = s.db.WithContext(ctx).Save(job).Error
+	s.publishJob(*job)
+	slog.Error("sync job failed", "job_id", job.ID, "repo_id", job.RepositoryID, "error", job.ErrorMessage)
 }
 
 func (s *Service) consumePausedFlag(jobID uint) bool {
@@ -2539,6 +2542,7 @@ func (s *Service) consumePausedFlag(jobID uint) bool {
 
 func (s *Service) finalizeJobCanceled(ctx context.Context, job *db.SyncJob, repoID uint) {
 	wasPaused := s.consumePausedFlag(job.ID) || job.Status == db.JobStatusPaused
+	s.unregisterJob(job.ID, repoID)
 	if wasPaused {
 		job.Status = db.JobStatusPaused
 		job.Phase = db.JobPhasePaused
