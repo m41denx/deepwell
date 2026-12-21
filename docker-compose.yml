@@ -1,0 +1,47 @@
+services:
+  deepwell:
+    build: .
+    image: deepwell:latest
+    container_name: deepwell
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      DEEPWELL_LISTEN_ADDR: ":8080"
+      DEEPWELL_DATA_DIR: "/data"
+      DEEPWELL_STORAGE_TYPE: "${DEEPWELL_STORAGE_TYPE:-local}"
+      # Optional: set public URL used in UI copy snippets (auto-detected if omitted)
+      # DEEPWELL_PUBLIC_URL: "http://deepwell.local:8080"
+      # Optional: headless first-run admin bootstrap (otherwise configure via /setup)
+      # DEEPWELL_ADMIN_USER: "admin"
+      # DEEPWELL_ADMIN_PASSWORD: "change-me"
+      # Optional: S3-compatible storage (use with `--profile s3`)
+      # DEEPWELL_STORAGE_TYPE: "s3"
+      # DEEPWELL_S3_ENDPOINT: "minio:9000"
+      # DEEPWELL_S3_BUCKET: "deepwell"
+      # DEEPWELL_S3_REGION: "us-east-1"
+      # DEEPWELL_S3_ACCESS_KEY: "minioadmin"
+      # DEEPWELL_S3_SECRET_KEY: "minioadmin"
+      # DEEPWELL_S3_USE_SSL: "false"
+    volumes:
+      - deepwell_data:/data
+
+  # Optional S3 backend for testing/deployments: `docker compose --profile s3 up -d`
+  minio:
+    profiles: ["s3"]
+    image: minio/minio:latest
+    container_name: deepwell-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      MINIO_ROOT_USER: "${DEEPWELL_S3_ACCESS_KEY:-minioadmin}"
+      MINIO_ROOT_PASSWORD: "${DEEPWELL_S3_SECRET_KEY:-minioadmin}"
+    volumes:
+      - minio_data:/data
+
+volumes:
+  deepwell_data:
+  minio_data:
