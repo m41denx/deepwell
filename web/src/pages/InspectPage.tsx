@@ -22,10 +22,12 @@ import {
 } from "@/lib/format";
 import { buildDefaultSelection, parseSelectionJSON } from "@/lib/selection";
 import { FileSelector } from "@/components/FileSelector";
+import { ReadmeRenderer } from "@/components/ReadmeRenderer";
 import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface InspectPageProps {
   kind: string;
@@ -51,6 +53,7 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
   const [scheduleCron, setScheduleCron] = useState("");
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [activeTab, setActiveTab] = useState("files");
 
   const loadInspect = useCallback(
     async (rev: string) => {
@@ -222,20 +225,53 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
             </div>
           )}
 
-          <FileSelector
-            tree={data.tree}
-            selection={selection}
-            onChange={setSelection}
-            scheduleCron={scheduleCron}
-            syncEnabled={syncEnabled}
-            onScheduleChange={(cron, enabled) => {
-              setScheduleCron(cron);
-              setSyncEnabled(enabled);
-            }}
-            submitLabel={data.existing_repo ? "Update & Sync" : "Clone & Sync"}
-            submitting={submitting}
-            onSubmit={handleSubmit}
-          />
+          {data.readme ? (
+            <Tabs value={activeTab} onValueChange={setActiveTab}>
+              <TabsList>
+                <TabsTrigger value="files">Files &amp; Selection</TabsTrigger>
+                <TabsTrigger value="readme">README.md</TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="files">
+                <FileSelector
+                  tree={data.tree}
+                  selection={selection}
+                  onChange={setSelection}
+                  scheduleCron={scheduleCron}
+                  syncEnabled={syncEnabled}
+                  onScheduleChange={(cron, enabled) => {
+                    setScheduleCron(cron);
+                    setSyncEnabled(enabled);
+                  }}
+                  submitLabel={data.existing_repo ? "Update & Sync" : "Clone & Sync"}
+                  submitting={submitting}
+                  onSubmit={handleSubmit}
+                />
+              </TabsContent>
+
+              <TabsContent value="readme">
+                <ReadmeRenderer
+                  content={data.readme}
+                  baseResolveUrl={`${upstreamURL}/resolve/${encodeURIComponent(revision)}`}
+                />
+              </TabsContent>
+            </Tabs>
+          ) : (
+            <FileSelector
+              tree={data.tree}
+              selection={selection}
+              onChange={setSelection}
+              scheduleCron={scheduleCron}
+              syncEnabled={syncEnabled}
+              onScheduleChange={(cron, enabled) => {
+                setScheduleCron(cron);
+                setSyncEnabled(enabled);
+              }}
+              submitLabel={data.existing_repo ? "Update & Sync" : "Clone & Sync"}
+              submitting={submitting}
+              onSubmit={handleSubmit}
+            />
+          )}
         </>
       ) : null}
     </div>

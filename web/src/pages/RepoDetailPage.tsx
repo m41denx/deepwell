@@ -29,6 +29,7 @@ import {
 import { parseSelectionJSON } from "@/lib/selection";
 import { useSSE } from "@/lib/sse";
 import { FileSelector } from "@/components/FileSelector";
+import { ReadmeRenderer } from "@/components/ReadmeRenderer";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
 import { UseModelModal, UseModelPanel } from "@/components/UseModelModal";
@@ -438,11 +439,14 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
           </section>
 
           <section className="space-y-3 border-t border-white/[0.08] pt-6">
-            <h2 className="text-sm font-medium text-zinc-100">README.md</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-medium text-zinc-100">README.md</h2>
+            </div>
             {detail.readme ? (
-              <pre className="max-h-[520px] overflow-auto rounded-xl border border-white/[0.08] bg-[#0c0c0f] p-5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
-                {detail.readme}
-              </pre>
+              <ReadmeRenderer
+                content={detail.readme}
+                baseResolveUrl={`${(detail.public_url || window.location.origin).replace(/\/+$/, "")}${repo.kind === "dataset" ? "/datasets" : ""}/${repo.repo_id}/resolve/${encodeURIComponent(repo.default_revision || "main")}`}
+              />
             ) : (
               <p className="text-xs text-zinc-500">No README cached for this snapshot.</p>
             )}
