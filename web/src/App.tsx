@@ -1,113 +1,125 @@
 import { useCallback, useEffect, useState } from "react";
-import { Redirect, Route, Switch } from "wouter";
-import { api, setUnauthorizedHandler, type AuthStatus, type User } from "./lib/api";
-import { SSEProvider } from "./lib/sse";
-import type { RepoKind } from "./lib/format";
-import { Layout, DeepwellMark } from "./components/Layout";
-import { SetupPage } from "./pages/SetupPage";
-import { LoginPage } from "./pages/LoginPage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { ExplorePage } from "./pages/ExplorePage";
-import { InspectPage } from "./pages/InspectPage";
-import { LibraryPage } from "./pages/LibraryPage";
-import { RepoDetailPage } from "./pages/RepoDetailPage";
-import { JobsPage } from "./pages/JobsPage";
-import { SettingsPage } from "./pages/SettingsPage";
-
-function normalizeKind(raw: string): RepoKind {
-  return raw === "dataset" || raw === "datasets" ? "dataset" : "model";
-}
+import { Redirect, Route, Switch, useLocation } from "wouter";
+import { api, setUnauthorizedHandler, type AuthStatus } from "@/lib/api";
+import { SSEProvider } from "@/lib/sse";
+import { Layout } from "@/components/Layout";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SetupPage } from "@/pages/SetupPage";
+import { LoginPage } from "@/pages/LoginPage";
+import { DashboardPage } from "@/pages/DashboardPage";
+import { ExplorePage } from "@/pages/ExplorePage";
+import { InspectPage } from "@/pages/InspectPage";
+import { LibraryPage } from "@/pages/LibraryPage";
+import { RepoDetailPage } from "@/pages/RepoDetailPage";
+import { JobsPage } from "@/pages/JobsPage";
+import { SettingsPage } from "@/pages/SettingsPage";
 
 export function App() {
+  const [location, setLocation] = useLocation();
   const [auth, setAuth] = useState<AuthStatus | null>(null);
+  const [loading, setLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
-  const checkAuth = useCallback(async () => {
+  const refreshAuth = useCallback(async () => {
     try {
       const status = await api.getAuthStatus();
       setAuth(status);
       setBootError(null);
     } catch (err) {
       setBootError(err instanceof Error ? err.message : "Unable to reach Deepwell server");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void checkAuth();
-  }, [checkAuth]);
+    void refreshAuth();
+  }, [refreshAuth]);
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuth((prev) =>
         prev ? { ...prev, authenticated: false, user: undefined } : prev,
       );
+      if (location !== "/login" && location !== "/setup") {
+        setLocation("/login");
+      }
     });
     return () => setUnauthorizedHandler(null);
-  }, []);
-
-  const handleAuthenticated = (user: User) => {
-    setAuth({
-      needs_setup: false,
-      authenticated: true,
-      user,
-    });
-  };
+  }, [location, setLocation]);
 
   const handleLogout = async () => {
     try {
       await api.logout();
-    } catch {
-      // Clear client state regardless
+    } finally {
+      setAuth((prev) =>
+        prev ? { ...prev, authenticated: false, user: undefined } : prev,
+      );
+      setLocation("/login");
     }
-    setAuth({
-      needs_setup: false,
-      authenticated: false,
-    });
   };
 
-  // Initial bootstrap loading screen
-  if (!auth && !bootError) {
+  if (loading) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#09090b] text-zinc-300">
-        <DeepwellMark size="md" />
-        <p className="mt-4 font-mono text-xs text-zinc-500">Connecting to Deepwell...</p>
+      <div className="flex min-h-dvh items-center justify-center bg-[#09090b] text-zinc-400">
+        <span className="font-mono text-xs">Loading...</span>
       </div>
     );
   }
 
-  // Server unreachable
-  if (bootError && !auth) {
+  if (bootError || !auth) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-[#09090b] px-4 text-center text-zinc-200">
-        <DeepwellMark size="md" />
-        <div className="glass mt-6 max-w-md rounded-2xl p-6">
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-[#ef4d4d]">
-            Connection Error
-          </p>
-          <p className="mt-2 text-sm text-zinc-300">{bootError}</p>
-          <button
-            type="button"
-            onClick={() => void checkAuth()}
-            className="mt-4 inline-flex h-10 items-center rounded-xl bg-white px-4 text-xs font-medium text-zinc-950 cursor-pointer"
-          >
-            Retry
-          </button>
-        </div>
+      <div className="flex min-h-dvh items-center justify-center bg-[#09090b] p-4">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle className="text-[#ef4d4d]">Connection Error</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-sm text-zinc-300">
+              {bootError ?? "Deepwell backend did not respond."}
+            </p>
+            <Button type="button" onClick={() => void refreshAuth()}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
-  // First-run setup gate
-  if (auth?.needs_setup) {
-    return <SetupPage onComplete={handleAuthenticated} />;
+  if (auth.needs_setup) {
+    return (
+      <Switch>
+        <Route path="/setup">
+          <SetupPage
+            onComplete={async () => {
+              await refreshAuth();
+              setLocation("/");
+            }}
+          />
+        </Route>
+        <Route>{() => <Redirect to="/setup" />}</Route>
+      </Switch>
+    );
   }
 
-  // Login gate
-  if (!auth?.authenticated) {
-    return <LoginPage onLogin={handleAuthenticated} />;
+  if (!auth.authenticated) {
+    return (
+      <Switch>
+        <Route path="/login">
+          <LoginPage
+            onSuccess={async () => {
+              await refreshAuth();
+              setLocation("/");
+            }}
+          />
+        </Route>
+        <Route>{() => <Redirect to="/login" />}</Route>
+      </Switch>
+    );
   }
 
-  // Authenticated operator console
   return (
     <SSEProvider enabled={auth.authenticated}>
       <Layout user={auth.user} onLogout={handleLogout}>
@@ -117,16 +129,9 @@ export function App() {
           <Route path="/explore/:kind/:ns/:name">
             {(params) => (
               <InspectPage
-                kind={normalizeKind(params.kind)}
-                repoId={`${decodeURIComponent(params.ns)}/${decodeURIComponent(params.name)}`}
-              />
-            )}
-          </Route>
-          <Route path="/explore/:kind/:name">
-            {(params) => (
-              <InspectPage
-                kind={normalizeKind(params.kind)}
-                repoId={decodeURIComponent(params.name)}
+                kind={params.kind}
+                ns={params.ns}
+                name={params.name}
               />
             )}
           </Route>
@@ -134,33 +139,24 @@ export function App() {
           <Route path="/library/:id">
             {(params) => <RepoDetailPage id={params.id} />}
           </Route>
-          <Route path="/repos/:id">
-            {(params) => <RepoDetailPage id={params.id} />}
-          </Route>
           <Route path="/jobs" component={JobsPage} />
           <Route path="/settings" component={SettingsPage} />
-          <Route path="/setup">
-            <Redirect to="/" />
-          </Route>
-          <Route path="/login">
-            <Redirect to="/" />
-          </Route>
+          <Route path="/setup">{() => <Redirect to="/" />}</Route>
+          <Route path="/login">{() => <Redirect to="/" />}</Route>
           <Route>
-            <div className="glass rounded-2xl py-16 text-center">
-              <p className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-500">
-                404
-              </p>
-              <h1 className="mt-2 text-xl font-semibold text-white">Page not found</h1>
-              <a
-                href="/"
-                className="matte mt-4 inline-flex rounded-xl px-4 py-2 text-xs text-zinc-200"
-              >
-                Return to Dashboard
-              </a>
-            </div>
+            <Card className="py-12 text-center">
+              <CardContent className="space-y-2 pt-0">
+                <h1 className="text-lg font-semibold text-white">Page not found</h1>
+                <p className="text-sm text-zinc-400">
+                  The requested route does not exist.
+                </p>
+              </CardContent>
+            </Card>
           </Route>
         </Switch>
       </Layout>
     </SSEProvider>
   );
 }
+
+export default App;

@@ -1,118 +1,91 @@
 import { useState, type FormEvent } from "react";
-import { motion, useReducedMotion } from "motion/react";
-import { api, APIError, type User } from "../lib/api";
-import { DeepwellMark } from "../components/Layout";
+import { api } from "@/lib/api";
+import { DeepwellMark } from "@/components/Layout";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 interface LoginPageProps {
-  onLogin: (user: User) => void;
+  onSuccess: () => Promise<void> | void;
 }
 
-export function LoginPage({ onLogin }: LoginPageProps) {
-  const reducedMotion = useReducedMotion();
+export function LoginPage({ onSuccess }: LoginPageProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      const res = await api.login(username.trim(), password);
-      onLogin(res.user);
+      await api.login(username.trim(), password);
+      await onSuccess();
     } catch (err) {
-      if (err instanceof APIError) {
-        setError(err.message);
-      } else {
-        setError("Sign in failed. Check your credentials.");
-      }
+      setError(err instanceof Error ? err.message : "Invalid username or password");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="relative flex min-h-dvh flex-col items-center justify-center bg-[#09090b] px-4 py-12 text-zinc-100">
+    <div className="relative flex min-h-dvh items-center justify-center bg-[#09090b] p-4">
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-[520px] overflow-hidden"
+        className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
       >
-        <div className="grid-lines grid-backdrop-mask h-full w-full" />
-        <div className="absolute inset-0 bg-[radial-gradient(50%_45%_at_50%_0%,rgba(255,255,255,0.05),transparent_72%)]" />
+        <div className="grid-lines grid-backdrop-mask h-[520px] w-full" />
       </div>
 
-      <motion.div
-        initial={reducedMotion ? false : { opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, ease: "easeOut" }}
-        className="w-full max-w-sm"
-      >
-        <div className="mb-8 flex flex-col items-center text-center">
-          <DeepwellMark size="md" />
-          <p className="mt-5 font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-            Operator Console
-          </p>
-          <h1 className="mt-2 text-2xl font-semibold tracking-tight text-white">
-            Sign in to Deepwell.
-          </h1>
-        </div>
-
-        <form onSubmit={(e) => void handleSubmit(e)} className="glass space-y-4 rounded-2xl p-6">
-          {error && (
-            <div className="rounded-xl border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-3.5 py-2.5 text-xs text-[#ef4d4d]">
-              {error}
+      <Card className="w-full max-w-sm">
+        <CardHeader className="space-y-3">
+          <DeepwellMark size="sm" />
+          <div className="space-y-1">
+            <CardTitle className="text-lg">Sign in</CardTitle>
+            <CardDescription>
+              Sign in with your Deepwell administrator credentials.
+            </CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="login-username">Username</Label>
+              <Input
+                id="login-username"
+                autoComplete="username"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                required
+              />
             </div>
-          )}
 
-          <div>
-            <label
-              htmlFor="login-username"
-              className="mb-1.5 block font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400"
-            >
-              Username
-            </label>
-            <input
-              id="login-username"
-              type="text"
-              autoComplete="username"
-              required
-              autoFocus
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="matte-input w-full rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600"
-              placeholder="admin"
-            />
-          </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="login-password">Password</Label>
+              <Input
+                id="login-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </div>
 
-          <div>
-            <label
-              htmlFor="login-password"
-              className="mb-1.5 block font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400"
-            >
-              Password
-            </label>
-            <input
-              id="login-password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="matte-input w-full rounded-xl px-3.5 py-2.5 text-sm text-white placeholder:text-zinc-600"
-              placeholder="••••••••"
-            />
-          </div>
+            {error && (
+              <p className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-3 py-2 text-xs text-[#ef4d4d]">
+                {error}
+              </p>
+            )}
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="mt-2 inline-flex h-11 w-full items-center justify-center rounded-xl bg-white px-5 text-sm font-medium text-zinc-950 transition-opacity hover:opacity-90 disabled:opacity-50 cursor-pointer"
-          >
-            {submitting ? "Signing in..." : "Sign in"}
-          </button>
-        </form>
-      </motion.div>
+            <Button type="submit" disabled={submitting} className="w-full">
+              {submitting ? "Signing in..." : "Sign in"}
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
     </div>
   );
 }

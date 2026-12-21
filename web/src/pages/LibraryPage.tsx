@@ -1,66 +1,64 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
-import { motion, useReducedMotion } from "motion/react";
 import {
-  ArrowUpRight,
   Compass,
   Database,
   RefreshCw,
   Search,
-  SlidersHorizontal,
 } from "lucide-react";
-import { api, parseCardSummary, type Repository } from "../lib/api";
+import { api, type Repository } from "@/lib/api";
+import { formatBytes, formatRelativeTime, shortSHA } from "@/lib/format";
+import { useSSE } from "@/lib/sse";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
-  formatBytes,
-  formatRelativeTime,
-  inspectRouteFor,
-  scheduleLabel,
-  shortSHA,
-} from "../lib/format";
-import { useSSE } from "../lib/sse";
-import { StatusBadge } from "../components/StatusBadge";
-
-const STATUS_FILTERS = [
-  { value: "", label: "All Statuses" },
-  { value: "synced", label: "Synced" },
-  { value: "syncing", label: "Syncing" },
-  { value: "partial", label: "Partial" },
-  { value: "upstream_gone", label: "Upstream Gone" },
-  { value: "soft_takedown_review", label: "Soft Takedown" },
-  { value: "upstream_restricted", label: "Restricted" },
-  { value: "error", label: "Error" },
-] as const;
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 export function LibraryPage() {
-  const reducedMotion = useReducedMotion();
   const { lastJobEventAt } = useSSE();
 
-  const [items, setItems] = useState<Repository[]>([]);
+  const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [kindFilter, setKindFilter] = useState<string>("");
-  const [originFilter, setOriginFilter] = useState<string>("");
-  const [statusFilter, setStatusFilter] = useState<string>("");
-  const [search, setSearch] = useState<string>("");
+  const [q, setQ] = useState("");
+  const [kind, setKind] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [origin, setOrigin] = useState("all");
   const [syncingId, setSyncingId] = useState<number | null>(null);
 
   const loadRepos = useCallback(async () => {
-    setError(null);
     try {
       const res = await api.listRepos({
-        kind: kindFilter || undefined,
-        origin: originFilter || undefined,
-        status: statusFilter || undefined,
-        q: search.trim() || undefined,
+        q: q.trim() || undefined,
+        kind: kind === "all" ? undefined : kind,
+        status: status === "all" ? undefined : status,
+        origin: origin === "all" ? undefined : origin,
       });
-      setItems(res.items ?? []);
+      setRepos(res.items ?? []);
+      setError(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to load library");
+      setError(err instanceof Error ? err.message : "Failed to load repositories");
     } finally {
       setLoading(false);
     }
-  }, [kindFilter, originFilter, statusFilter, search]);
+  }, [q, kind, status, origin]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -69,7 +67,7 @@ export function LibraryPage() {
     return () => window.clearTimeout(timer);
   }, [loadRepos, lastJobEventAt]);
 
-  const handleQuickSync = async (repoId: number) => {
+  const handleSyncNow = async (repoId: number) => {
     setSyncingId(repoId);
     try {
       await api.syncRepo(repoId);
@@ -82,233 +80,188 @@ export function LibraryPage() {
   };
 
   return (
-    <motion.div
-      initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
-      className="space-y-6"
-    >
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-400">
-            Local Registry
+          <h1 className="text-xl font-semibold tracking-tight text-white">Library</h1>
+          <p className="text-xs text-zinc-400">
+            Mirrored models and datasets stored in Deepwell ({repos.length}).
           </p>
-          <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white">
-            Mirrored Library.{" "}
-            <span className="text-zinc-500">Served locally over HF_ENDPOINT.</span>
-          </h1>
         </div>
-        <Link
-          href="/explore"
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-medium text-zinc-950 transition-opacity hover:opacity-90"
-        >
-          <Compass className="size-4" strokeWidth={1.75} />
-          Add Mirror
-        </Link>
+
+        <div className="flex items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={() => void loadRepos()}>
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            Refresh
+          </Button>
+          <Button asChild size="sm">
+            <Link href="/explore">
+              <Compass className="size-3.5" strokeWidth={1.75} />
+              Add repository
+            </Link>
+          </Button>
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="glass space-y-3 rounded-2xl p-4">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative flex-1 min-w-[220px]">
+      {/* Filter bar */}
+      <Card className="p-3.5">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative sm:col-span-2">
             <Search
-              className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-zinc-500"
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500"
               strokeWidth={1.75}
             />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter mirrored repositories..."
-              className="matte-input h-10 w-full rounded-xl pr-4 pl-10 text-sm text-white placeholder:text-zinc-500"
+            <Input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Filter by repo ID..."
+              className="pl-9"
             />
           </div>
 
-          <select
-            value={kindFilter}
-            onChange={(e) => setKindFilter(e.target.value)}
-            className="matte-input h-10 rounded-xl px-3 font-mono text-xs text-zinc-200"
-          >
-            <option value="">All Kinds</option>
-            <option value="model">Models</option>
-            <option value="dataset">Datasets</option>
-          </select>
+          <Select value={kind} onValueChange={setKind}>
+            <SelectTrigger>
+              <SelectValue placeholder="Type" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All types</SelectItem>
+              <SelectItem value="model">Models</SelectItem>
+              <SelectItem value="dataset">Datasets</SelectItem>
+            </SelectContent>
+          </Select>
 
-          <select
-            value={originFilter}
-            onChange={(e) => setOriginFilter(e.target.value)}
-            className="matte-input h-10 rounded-xl px-3 font-mono text-xs text-zinc-200"
-          >
-            <option value="">All Origins</option>
-            <option value="curated">Curated</option>
-            <option value="pull_through">Pull-Through</option>
-          </select>
+          <Select value={status} onValueChange={setStatus}>
+            <SelectTrigger>
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All statuses</SelectItem>
+              <SelectItem value="synced">Synced</SelectItem>
+              <SelectItem value="syncing">Syncing</SelectItem>
+              <SelectItem value="partial">Partial</SelectItem>
+              <SelectItem value="upstream_gone">Upstream Gone</SelectItem>
+              <SelectItem value="soft_takedown_review">Takedown Review</SelectItem>
+              <SelectItem value="upstream_restricted">Restricted</SelectItem>
+              <SelectItem value="error">Error</SelectItem>
+            </SelectContent>
+          </Select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="matte-input h-10 rounded-xl px-3 font-mono text-xs text-zinc-200"
-          >
-            {STATUS_FILTERS.map((s) => (
-              <option key={s.value || "all"} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
+          <Select value={origin} onValueChange={setOrigin}>
+            <SelectTrigger>
+              <SelectValue placeholder="Origin" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All origins</SelectItem>
+              <SelectItem value="curated">Curated</SelectItem>
+              <SelectItem value="pull_through">Pull-through</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-
-        {/* Quick status pills */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {[
-            { value: "", label: "All" },
-            { value: "synced", label: "Synced" },
-            { value: "upstream_gone", label: "Upstream Gone" },
-            { value: "soft_takedown_review", label: "Soft Takedown" },
-          ].map((pill) => (
-            <button
-              key={pill.value || "all"}
-              type="button"
-              aria-selected={statusFilter === pill.value}
-              onClick={() => setStatusFilter(pill.value)}
-              className="matte rounded-full px-3 py-1 font-mono text-[11px] text-zinc-300 cursor-pointer"
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
-      </div>
+      </Card>
 
       {error && (
-        <div className="rounded-2xl border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
+        <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
           {error}
         </div>
       )}
 
-      {/* Repository list */}
-      {loading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="glass h-24 animate-pulse rounded-2xl" />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <div className="glass rounded-2xl py-16 text-center">
-          <p className="text-sm text-zinc-300">No repositories in your library yet.</p>
-          <p className="mt-1 text-xs text-zinc-500">
-            Search Hugging Face to clone GGUF models, engram tables, or datasets into Deepwell.
-          </p>
-          <Link
-            href="/explore"
-            className="mt-4 inline-flex h-10 items-center gap-2 rounded-xl bg-white px-4 text-sm font-medium text-zinc-950"
-          >
-            <Compass className="size-4" strokeWidth={1.75} />
-            Explore Hugging Face
-          </Link>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {items.map((repo) => {
-            const card = parseCardSummary(repo.card_summary);
-            const pct =
-              repo.total_selected_bytes > 0
-                ? Math.min(
-                    100,
-                    Math.round((repo.stored_bytes / repo.total_selected_bytes) * 100),
-                  )
-                : repo.status === "synced"
-                  ? 100
-                  : 0;
-
-            return (
-              <div
-                key={repo.id}
-                className="glass flex flex-col gap-4 rounded-2xl p-5 transition-colors hover:border-white/20 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+      {/* Repository Table */}
+      <Card className="overflow-hidden">
+        {loading ? (
+          <div className="p-8 text-center text-sm text-zinc-400">Loading library...</div>
+        ) : repos.length === 0 ? (
+          <div className="py-14 text-center">
+            <p className="text-sm text-zinc-300">No repositories found.</p>
+            <p className="mt-1 text-xs text-zinc-500">
+              Add a model or dataset from Explore to start mirroring.
+            </p>
+            <Button asChild variant="secondary" size="sm" className="mt-4">
+              <Link href="/explore">
+                <Compass className="size-3.5" strokeWidth={1.75} />
+                Explore Hugging Face
+              </Link>
+            </Button>
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>Repository</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Origin</TableHead>
+                <TableHead>Stored</TableHead>
+                <TableHead>Commit</TableHead>
+                <TableHead>Last Sync</TableHead>
+                <TableHead className="text-right">Actions</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {repos.map((repo) => (
+                <TableRow key={repo.id}>
+                  <TableCell>
                     <Link
                       href={`/library/${repo.id}`}
-                      className="truncate font-mono text-sm font-semibold text-white hover:underline sm:text-base"
+                      className="inline-flex items-center gap-2 font-mono text-sm font-medium text-white hover:underline"
                     >
-                      {repo.repo_id}
-                    </Link>
-                    <StatusBadge status={repo.status} />
-                    <StatusBadge status={repo.origin} hideDot />
-                    <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] uppercase text-zinc-400">
                       {repo.kind === "dataset" && (
-                        <Database className="size-2.5" strokeWidth={2} />
+                        <Database className="size-3.5 shrink-0 text-zinc-400" strokeWidth={1.75} />
                       )}
-                      {repo.kind}
-                    </span>
-                  </div>
-
-                  <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-xs text-zinc-400">
-                    <span>
-                      {formatBytes(repo.stored_bytes)}
-                      {repo.total_selected_bytes > 0
-                        ? ` / ${formatBytes(repo.total_selected_bytes)} (${pct}%)`
-                        : ""}
-                    </span>
-                    <span className="text-zinc-600">·</span>
-                    <span>sha {shortSHA(repo.local_sha || repo.upstream_sha)}</span>
-                    <span className="text-zinc-600">·</span>
-                    <span>
-                      schedule: {scheduleLabel(repo.schedule_cron, repo.sync_enabled)}
-                    </span>
-                    <span className="text-zinc-600">·</span>
-                    <span>synced {formatRelativeTime(repo.last_synced_at)}</span>
-                    {card.pipeline_tag && (
-                      <>
-                        <span className="text-zinc-600">·</span>
-                        <span className="text-zinc-300">{card.pipeline_tag}</span>
-                      </>
+                      <span>{repo.repo_id}</span>
+                    </Link>
+                    {repo.last_error && (
+                      <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-[#ef4d4d]">
+                        {repo.last_error}
+                      </p>
                     )}
-                  </div>
-
-                  {repo.last_error && (
-                    <p className="mt-2 truncate font-mono text-xs text-[#ef4d4d]">
-                      {repo.last_error}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={syncingId === repo.id || repo.status === "syncing"}
-                    onClick={() => void handleQuickSync(repo.id)}
-                    className="matte inline-flex h-9 items-center gap-1.5 rounded-xl px-3 font-mono text-xs text-zinc-200 disabled:opacity-45 cursor-pointer"
-                  >
-                    <RefreshCw
-                      className={`size-3.5 ${syncingId === repo.id ? "animate-spin" : ""}`}
-                      strokeWidth={1.75}
-                    />
-                    Sync Now
-                  </button>
-
-                  <Link
-                    href={inspectRouteFor(repo.kind, repo.repo_id)}
-                    title="Inspect live upstream tree"
-                    className="matte inline-flex h-9 items-center gap-1.5 rounded-xl px-3 font-mono text-xs text-zinc-300"
-                  >
-                    <SlidersHorizontal className="size-3.5" strokeWidth={1.75} />
-                    Inspect
-                  </Link>
-
-                  <Link
-                    href={`/library/${repo.id}`}
-                    className="inline-flex h-9 items-center gap-1 rounded-xl bg-white px-3.5 text-xs font-medium text-zinc-950 transition-opacity hover:opacity-90"
-                  >
-                    Open
-                    <ArrowUpRight className="size-3.5" strokeWidth={2} />
-                  </Link>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </motion.div>
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={repo.status} />
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline">
+                      {repo.origin === "pull_through" ? "pull-through" : "curated"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs tabular-nums text-zinc-300">
+                    {formatBytes(repo.stored_bytes)}
+                    {repo.total_selected_bytes > 0 &&
+                      repo.stored_bytes < repo.total_selected_bytes && (
+                        <span className="text-zinc-500">
+                          {" "}
+                          / {formatBytes(repo.total_selected_bytes)}
+                        </span>
+                      )}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs text-zinc-400">
+                    {repo.local_sha ? shortSHA(repo.local_sha) : "—"}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs tabular-nums text-zinc-400">
+                    {repo.last_synced_at ? formatRelativeTime(repo.last_synced_at) : "Never"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="inline-flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={syncingId === repo.id || repo.status === "syncing"}
+                        onClick={() => void handleSyncNow(repo.id)}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        <RefreshCw className="size-3" strokeWidth={1.75} />
+                        Sync
+                      </Button>
+                      <Button asChild variant="outline" size="sm" className="h-7 px-2.5 text-xs">
+                        <Link href={`/library/${repo.id}`}>Open</Link>
+                      </Button>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Card>
+    </div>
   );
 }

@@ -1,40 +1,45 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation } from "wouter";
-import { motion, useReducedMotion } from "motion/react";
 import {
   ArrowLeft,
-  CheckCircle2,
+  Check,
+  Database,
   Download,
-  GitCommitHorizontal,
+  ExternalLink,
   Heart,
   Lock,
+  RefreshCw,
 } from "lucide-react";
 import {
   api,
-  APIError,
   type InspectResponse,
   type SelectionSpec,
-} from "../lib/api";
+} from "@/lib/api";
 import {
-  formatBytes,
   formatCompactNumber,
   shortSHA,
   type RepoKind,
-} from "../lib/format";
-import { buildDefaultSelection, parseSelectionJSON } from "../lib/selection";
-import { FileSelector } from "../components/FileSelector";
-import { StatusBadge } from "../components/StatusBadge";
+} from "@/lib/format";
+import { buildDefaultSelection, parseSelectionJSON } from "@/lib/selection";
+import { FileSelector } from "@/components/FileSelector";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 
 interface InspectPageProps {
-  kind: RepoKind;
-  repoId: string;
+  kind: string;
+  ns: string;
+  name: string;
 }
 
-export function InspectPage({ kind, repoId }: InspectPageProps) {
-  const reducedMotion = useReducedMotion();
+export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
   const [, setLocation] = useLocation();
+  const kind: RepoKind = rawKind === "dataset" ? "dataset" : "model";
+  const repoId = `${decodeURIComponent(ns)}/${decodeURIComponent(name)}`;
 
   const [revision, setRevision] = useState("main");
+  const [revisionDraft, setRevisionDraft] = useState("main");
   const [data, setData] = useState<InspectResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -43,20 +48,16 @@ export function InspectPage({ kind, repoId }: InspectPageProps) {
     all_files: false,
     include_meta: true,
   });
-  const [scheduleCron, setScheduleCron] = useState("0 3 * * 0");
+  const [scheduleCron, setScheduleCron] = useState("");
   const [syncEnabled, setSyncEnabled] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError(null);
-
-    api
-      .inspectUpstream({ kind, repo_id: repoId, revision })
-      .then((res) => {
-        if (!active) return;
+  const loadInspect = useCallback(
+    async (rev: string) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const res = await api.inspectUpstream({ kind, repo_id: repoId, revision: rev });
         setData(res);
         if (res.existing_repo) {
           setSelection(parseSelectionJSON(res.existing_repo.selection_json, res.tree));
@@ -64,26 +65,23 @@ export function InspectPage({ kind, repoId }: InspectPageProps) {
           setSyncEnabled(res.existing_repo.sync_enabled);
         } else {
           setSelection(buildDefaultSelection(res.tree));
-          setScheduleCron("0 3 * * 0");
-          setSyncEnabled(true);
         }
-      })
-      .catch((err) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : "Failed to inspect repository");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Failed to inspect upstream repository");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [kind, repoId],
+  );
 
-    return () => {
-      active = false;
-    };
-  }, [kind, repoId, revision]);
+  useEffect(() => {
+    void loadInspect(revision);
+  }, [loadInspect, revision]);
 
-  const handleCloneAndSync = async (startSync: boolean) => {
-    setSubmitError(null);
+  const handleSubmit = async () => {
     setSubmitting(true);
+    setError(null);
     try {
       const res = await api.createRepo({
         kind,
@@ -92,169 +90,159 @@ export function InspectPage({ kind, repoId }: InspectPageProps) {
         selection,
         schedule_cron: syncEnabled && scheduleCron ? scheduleCron : null,
         sync_enabled: syncEnabled,
-        start_sync: startSync,
+        start_sync: true,
       });
-      if (startSync && res.job) {
-        setLocation(`/library/${res.repo.id}`);
-      } else {
-        setLocation(`/library/${res.repo.id}`);
-      }
+      setLocation(`/library/${res.repo.id}`);
     } catch (err) {
-      setSubmitError(
-        err instanceof APIError ? err.message : "Failed to create mirror",
-      );
+      setError(err instanceof Error ? err.message : "Failed to start mirror");
     } finally {
       setSubmitting(false);
     }
   };
 
+  const upstreamURL =
+    kind === "dataset"
+      ? `https://huggingface.co/datasets/${repoId}`
+      : `https://huggingface.co/${repoId}`;
+
   return (
-    <motion.div
-      initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
-      className="space-y-6"
-    >
-      {/* Back breadcrumb */}
-      <div className="flex items-center justify-between gap-3">
-        <Link
-          href="/explore"
-          className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-400 transition-colors hover:text-white"
-        >
-          <ArrowLeft className="size-3.5" strokeWidth={1.75} />
-          Back to Explore HF
-        </Link>
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button asChild variant="ghost" size="sm" className="-ml-2 text-zinc-400">
+          <Link href="/explore">
+            <ArrowLeft className="size-3.5" strokeWidth={1.75} />
+            Back to Explore
+          </Link>
+        </Button>
 
         <div className="flex items-center gap-2">
-          <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-500">
-            Revision
-          </span>
-          <input
-            type="text"
-            value={revision}
-            onChange={(e) => setRevision(e.target.value)}
-            className="matte-input w-28 rounded-lg px-2.5 py-1 font-mono text-xs text-zinc-200"
+          <Input
+            value={revisionDraft}
+            onChange={(e) => setRevisionDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                setRevision(revisionDraft.trim() || "main");
+              }
+            }}
+            className="h-8 w-36 font-mono text-xs"
+            placeholder="main"
+            aria-label="Revision"
           />
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setRevision(revisionDraft.trim() || "main")}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} />
+            Load rev
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <a href={upstreamURL} target="_blank" rel="noreferrer">
+              HF Hub
+              <ExternalLink className="size-3" strokeWidth={1.75} />
+            </a>
+          </Button>
         </div>
       </div>
 
-      {/* Loading skeleton */}
-      {loading && (
-        <div className="space-y-4">
-          <div className="glass h-32 animate-pulse rounded-2xl p-6" />
-          <div className="glass h-64 animate-pulse rounded-2xl p-6" />
-        </div>
-      )}
-
-      {/* Error */}
-      {!loading && error && (
-        <div className="glass rounded-2xl border-[#ef4d4d]/30 p-6">
-          <p className="font-mono text-xs uppercase tracking-[0.18em] text-[#ef4d4d]">
-            Inspection Failed
-          </p>
-          <p className="mt-2 text-sm text-zinc-200">{error}</p>
-          <p className="mt-1 text-xs text-zinc-500">
-            If this is a private or gated Hugging Face repository, configure an HF token in{" "}
-            <Link href="/settings" className="text-zinc-200 underline">
-              Settings
-            </Link>
-            .
-          </p>
-        </div>
-      )}
-
-      {/* Loaded Inspector */}
-      {!loading && data && (
+      {loading ? (
+        <Card className="p-8 text-center text-sm text-zinc-400">
+          Inspecting <span className="font-mono text-zinc-200">{repoId}</span>@{revision}...
+        </Card>
+      ) : error && !data ? (
+        <Card className="border-[#ef4d4d]/30 bg-[#ef4d4d]/10 p-5">
+          <p className="text-sm text-[#ef4d4d]">{error}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void loadInspect(revision)}
+            className="mt-3"
+          >
+            Retry
+          </Button>
+        </Card>
+      ) : data ? (
         <>
-          {/* Repo Header Card */}
-          <div className="glass rounded-2xl p-6">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full border border-white/15 bg-white/[0.05] px-2.5 py-0.5 font-mono text-[11px] uppercase text-zinc-300">
-                    {kind}
-                  </span>
-                  {data.info.pipeline_tag && (
-                    <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-0.5 font-mono text-[11px] text-zinc-400">
-                      {data.info.pipeline_tag}
-                    </span>
-                  )}
-                  {data.info.gated && (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-[#eab308]/30 bg-[#eab308]/10 px-2.5 py-0.5 font-mono text-[11px] text-[#eab308]">
-                      <Lock className="size-3" strokeWidth={2} />
-                      Gated
-                    </span>
-                  )}
-                </div>
-
-                <h1 className="mt-2.5 break-all font-mono text-xl font-semibold tracking-tight text-white sm:text-2xl">
-                  {data.info.id}
-                </h1>
-
-                <div className="mt-3 flex flex-wrap items-center gap-4 font-mono text-xs text-zinc-400">
-                  <span className="inline-flex items-center gap-1.5">
-                    <GitCommitHorizontal className="size-3.5 text-zinc-500" strokeWidth={1.75} />
-                    {shortSHA(data.info.sha)}
-                  </span>
-                  <span>{data.tree.files?.length ?? 0} files</span>
-                  <span>{formatBytes(data.tree.total_size)} total</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Download className="size-3.5 text-zinc-500" strokeWidth={1.75} />
-                    {formatCompactNumber(data.info.downloads)}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Heart className="size-3.5 text-zinc-500" strokeWidth={1.75} />
-                    {formatCompactNumber(data.info.likes)}
-                  </span>
-                </div>
-              </div>
-
-              {data.existing_repo && (
-                <div className="flex flex-col items-end gap-2 rounded-xl border border-[#3ec46d]/25 bg-[#3ec46d]/8 px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="size-4 text-[#3ec46d]" strokeWidth={1.75} />
-                    <span className="text-xs font-medium text-[#3ec46d]">
-                      Already in Deepwell
-                    </span>
-                    <StatusBadge status={data.existing_repo.status} />
+          <Card>
+            <CardContent className="p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary">
+                      {kind === "dataset" && <Database className="size-3" strokeWidth={1.75} />}
+                      {kind}
+                    </Badge>
+                    <Badge variant="outline">
+                      {data.tree.files.length} files
+                    </Badge>
+                    {data.info.sha && (
+                      <Badge variant="outline">{shortSHA(data.info.sha)}</Badge>
+                    )}
+                    {data.info.gated && (
+                      <Badge variant="warning">
+                        <Lock className="size-3" strokeWidth={1.75} />
+                        Gated
+                      </Badge>
+                    )}
+                    {data.existing_repo && (
+                      <Badge variant="success">
+                        <Check className="size-3" strokeWidth={2} />
+                        Already in Library
+                      </Badge>
+                    )}
                   </div>
-                  <Link
-                    href={`/library/${data.existing_repo.id}`}
-                    className="font-mono text-xs text-zinc-200 underline hover:text-white"
-                  >
-                    Open Repo Detail →
-                  </Link>
-                </div>
-              )}
-            </div>
-          </div>
 
-          {submitError && (
-            <div className="rounded-2xl border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
-              {submitError}
+                  <h1 className="mt-2.5 break-all font-mono text-lg font-semibold text-white sm:text-xl">
+                    {repoId}
+                  </h1>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-4 font-mono text-xs text-zinc-400 tabular-nums">
+                    <span className="inline-flex items-center gap-1">
+                      <Download className="size-3.5 text-zinc-500" strokeWidth={1.75} />
+                      {formatCompactNumber(data.info.downloads)} downloads
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <Heart className="size-3.5 text-zinc-500" strokeWidth={1.75} />
+                      {formatCompactNumber(data.info.likes)} likes
+                    </span>
+                    {data.info.pipeline_tag && <span>{data.info.pipeline_tag}</span>}
+                  </div>
+                </div>
+
+                {data.existing_repo && (
+                  <Button asChild variant="secondary" size="sm">
+                    <Link href={`/library/${data.existing_repo.id}`}>Open in Library</Link>
+                  </Button>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          {error && (
+            <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
+              {error}
             </div>
           )}
 
-          {/* Smart Pre-Download File Selector */}
           <FileSelector
             tree={data.tree}
             selection={selection}
-            onSelectionChange={setSelection}
+            onChange={setSelection}
             scheduleCron={scheduleCron}
-            onScheduleCronChange={setScheduleCron}
             syncEnabled={syncEnabled}
-            onSyncEnabledChange={setSyncEnabled}
+            onScheduleChange={(cron, enabled) => {
+              setScheduleCron(cron);
+              setSyncEnabled(enabled);
+            }}
             submitLabel={data.existing_repo ? "Update & Sync" : "Clone & Sync"}
             submitting={submitting}
-            onSubmit={() => void handleCloneAndSync(true)}
-            secondaryAction={{
-              label: "Save Without Syncing",
-              loading: submitting,
-              onClick: () => void handleCloneAndSync(false),
-            }}
+            onSubmit={handleSubmit}
           />
         </>
-      )}
-    </motion.div>
+      ) : null}
+    </div>
   );
 }

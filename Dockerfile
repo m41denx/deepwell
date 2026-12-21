@@ -1,12 +1,11 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-alpine AS web-builder
+FROM oven/bun:1-alpine AS web-builder
 WORKDIR /src/web
-RUN corepack enable && corepack prepare pnpm@10 --activate
-COPY web/package.json web/pnpm-lock.yaml ./
-RUN pnpm install --frozen-lockfile
+COPY web/package.json web/bun.lock ./
+RUN bun install --frozen-lockfile
 COPY web/ ./
-RUN pnpm typecheck && pnpm build
+RUN bun run typecheck && bun run build
 
 FROM golang:1.24-alpine AS go-builder
 WORKDIR /src

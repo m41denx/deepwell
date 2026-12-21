@@ -1,7 +1,5 @@
 import { useMemo, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Cpu,
@@ -9,25 +7,37 @@ import {
   Eye,
   FileCode2,
   FileText,
-  Filter,
   Layers,
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Sparkles,
 } from "lucide-react";
-import type { ClassifiedTree, SelectionSpec } from "../lib/api";
-import { formatBytes, SCHEDULE_PRESETS } from "../lib/format";
-import { resolveSelection } from "../lib/selection";
+import type { ClassifiedTree, SelectionSpec } from "@/lib/api";
+import { formatBytes, SCHEDULE_PRESETS } from "@/lib/format";
+import { resolveSelection } from "@/lib/selection";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
 
 export interface FileSelectorProps {
   tree: ClassifiedTree;
   selection: SelectionSpec;
-  onSelectionChange: (next: SelectionSpec) => void;
+  onChange: (next: SelectionSpec) => void;
   scheduleCron: string;
-  onScheduleCronChange: (cron: string) => void;
   syncEnabled: boolean;
-  onSyncEnabledChange: (enabled: boolean) => void;
+  onScheduleChange: (cron: string, enabled: boolean) => void;
   submitLabel: string;
   submitting?: boolean;
   onSubmit: () => void;
@@ -56,28 +66,16 @@ function parseGlobText(raw: string): string[] {
     .filter(Boolean);
 }
 
-function CheckboxGlyph({ checked }: { checked: boolean }) {
-  return (
-    <span
-      className={`flex size-4.5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-        checked
-          ? "border-white bg-white text-zinc-950"
-          : "border-white/20 bg-white/[0.03] text-transparent"
-      }`}
-    >
-      <Check className="size-3" strokeWidth={2.5} />
-    </span>
-  );
-}
+const CUSTOM_SCHEDULE = "__custom__";
+const OFF_SCHEDULE = "__off__";
 
 export function FileSelector({
   tree,
   selection,
-  onSelectionChange,
+  onChange,
   scheduleCron,
-  onScheduleCronChange,
   syncEnabled,
-  onSyncEnabledChange,
+  onScheduleChange,
   submitLabel,
   submitting = false,
   onSubmit,
@@ -89,7 +87,6 @@ export function FileSelector({
   allowPullThroughUnselected = false,
   onAllowPullThroughUnselectedChange,
 }: FileSelectorProps) {
-  const reducedMotion = useReducedMotion();
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [treeFilter, setTreeFilter] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
@@ -105,10 +102,7 @@ export function FileSelector({
     (selection.exclude_globs ?? []).join(", "),
   );
 
-  // Compute live resolved selection using exact backend precedence
   const resolved = useMemo(() => resolveSelection(tree, selection), [tree, selection]);
-
-  // Compute what semantic groups + globs alone select (before explicit overrides)
   const baseResolved = useMemo(
     () =>
       resolveSelection(tree, {
@@ -127,7 +121,6 @@ export function FileSelector({
   const datasets = tree.datasets ?? [];
   const metadataFiles = tree.metadata_files ?? [];
 
-  // Group datasets by config name for clean display
   const datasetsByConfig = useMemo(() => {
     const map = new Map<string, typeof datasets>();
     for (const d of datasets) {
@@ -148,786 +141,640 @@ export function FileSelector({
   }, [tree.files, treeFilter, categoryFilter]);
 
   const updateSpec = (patch: Partial<SelectionSpec>) => {
-    onSelectionChange({
+    onChange({
       ...selection,
       ...patch,
     });
   };
 
-  const handleToggleAllFiles = (all: boolean) => {
+  const toggleAllFiles = (checked: boolean) => {
     updateSpec({
-      all_files: all,
+      all_files: checked,
       explicit_add: [],
       explicit_remove: [],
     });
   };
 
-  const handleToggleTreeFile = (filePath: string) => {
-    const isCurrentlySelected = resolved.selectedSet.has(filePath);
-    const inBase = baseResolved.selectedSet.has(filePath);
-    let explicitAdd = [...(selection.explicit_add ?? [])];
-    let explicitRemove = [...(selection.explicit_remove ?? [])];
+  const toggleFileExplicit = (path: string) => {
+    const currentlySelected = resolved.selectedSet.has(path);
+    const inBase = baseResolved.selectedSet.has(path);
+    const addSet = new Set(selection.explicit_add ?? []);
+    const remSet = new Set(selection.explicit_remove ?? []);
 
-    if (isCurrentlySelected) {
-      // User wants to UNCHECK this file
-      explicitAdd = explicitAdd.filter((p) => p !== filePath);
-      if (inBase && !explicitRemove.includes(filePath)) {
-        explicitRemove.push(filePath);
-      }
+    if (currentlySelected) {
+      addSet.delete(path);
+      if (inBase) remSet.add(path);
     } else {
-      // User wants to CHECK this file
-      explicitRemove = explicitRemove.filter((p) => p !== filePath);
-      if (!inBase && !explicitAdd.includes(filePath)) {
-        explicitAdd.push(filePath);
-      }
+      remSet.delete(path);
+      if (!inBase) addSet.add(path);
     }
-
     updateSpec({
-      explicit_add: explicitAdd,
-      explicit_remove: explicitRemove,
+      explicit_add: Array.from(addSet),
+      explicit_remove: Array.from(remSet),
     });
   };
 
+  const scheduleSelectValue = !syncEnabled
+    ? OFF_SCHEDULE
+    : customCronMode
+      ? CUSTOM_SCHEDULE
+      : !scheduleCron
+        ? "default"
+        : SCHEDULE_PRESETS.find((p) => p.value !== "" && p.value === scheduleCron)?.value ??
+          CUSTOM_SCHEDULE;
+
   const handleScheduleSelect = (val: string) => {
-    if (val === "__off__") {
+    if (val === OFF_SCHEDULE) {
       setCustomCronMode(false);
-      onSyncEnabledChange(false);
-      onScheduleCronChange("");
-    } else if (val === "__custom__") {
-      setCustomCronMode(true);
-      onSyncEnabledChange(true);
-      if (!scheduleCron) onScheduleCronChange("0 3 * * 0");
-    } else {
-      setCustomCronMode(false);
-      onSyncEnabledChange(true);
-      onScheduleCronChange(val);
+      onScheduleChange("", false);
+      return;
     }
+    if (val === "default") {
+      setCustomCronMode(false);
+      onScheduleChange("", true);
+      return;
+    }
+    if (val === CUSTOM_SCHEDULE) {
+      setCustomCronMode(true);
+      onScheduleChange(scheduleCron || "0 3 * * 0", true);
+      return;
+    }
+    setCustomCronMode(false);
+    onScheduleChange(val, true);
   };
 
-  const currentScheduleValue = !syncEnabled
-    ? "__off__"
-    : customCronMode
-      ? "__custom__"
-      : SCHEDULE_PRESETS.some((p) => p.value === scheduleCron && p.value !== "")
-        ? scheduleCron
-        : scheduleCron
-          ? "__custom__"
-          : "0 3 * * 0";
-
-  const hasOverrides =
-    (selection.explicit_add?.length ?? 0) > 0 ||
-    (selection.explicit_remove?.length ?? 0) > 0 ||
-    (selection.include_globs?.length ?? 0) > 0 ||
-    (selection.exclude_globs?.length ?? 0) > 0;
+  const hasStructuredGroups =
+    quants.length > 0 ||
+    engrams.length > 0 ||
+    mmprojs.length > 0 ||
+    components.length > 0 ||
+    datasets.length > 0;
 
   return (
-    <div className="space-y-5">
-      {/* Mode bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.025] p-1">
-          <button
-            type="button"
-            onClick={() => handleToggleAllFiles(false)}
-            className={`rounded-full px-3.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-              !selection.all_files
-                ? "bg-white text-zinc-950"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            Smart Selection
-          </button>
-          <button
-            type="button"
-            onClick={() => handleToggleAllFiles(true)}
-            className={`rounded-full px-3.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-              selection.all_files
-                ? "bg-white text-zinc-950"
-                : "text-zinc-400 hover:text-zinc-100"
-            }`}
-          >
-            Mirror Entire Repo ({formatBytes(tree.total_size)})
-          </button>
-        </div>
+    <div className="space-y-4">
+      {/* Top Selection Summary / All Files Toggle */}
+      <Card>
+        <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+          <div className="flex items-center gap-3">
+            <Checkbox
+              id="sel-all-files"
+              checked={selection.all_files}
+              onCheckedChange={(v) => toggleAllFiles(Boolean(v))}
+            />
+            <Label htmlFor="sel-all-files" className="cursor-pointer text-sm text-zinc-100">
+              Select all files ({totalFiles} files · {formatBytes(tree.total_size)})
+            </Label>
+          </div>
 
-        <div className="font-mono text-xs text-zinc-400">
-          {resolved.fileCount} / {totalFiles} files · {formatBytes(resolved.totalSize)}
-        </div>
-      </div>
+          <div className="flex items-center gap-2">
+            {((selection.explicit_add?.length ?? 0) > 0 ||
+              (selection.explicit_remove?.length ?? 0) > 0) && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => updateSpec({ explicit_add: [], explicit_remove: [] })}
+                className="h-7 text-xs text-zinc-400"
+              >
+                <RotateCcw className="size-3" strokeWidth={1.75} />
+                Clear overrides
+              </Button>
+            )}
+            <Badge variant="outline" className="tabular-nums">
+              {resolved.fileCount} / {totalFiles} selected · {formatBytes(resolved.totalSize)}
+            </Badge>
+          </div>
+        </CardContent>
+      </Card>
 
       {/* 1. GGUF Quantizations */}
       {quants.length > 0 && (
-        <section className="glass rounded-2xl p-5">
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <Cpu className="size-4 text-zinc-200" strokeWidth={1.75} />
-              </div>
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                  GGUF Quantizations
-                </p>
-                <p className="text-xs text-zinc-500">
-                  Multi-part shards are grouped automatically into a single selectable quant.
-                </p>
-              </div>
-            </div>
-            <span className="font-mono text-xs text-zinc-500">{quants.length} variants</span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0 pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Cpu className="size-4 text-zinc-400" strokeWidth={1.75} />
+              GGUF Quantizations ({quants.length})
+            </CardTitle>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 text-xs text-zinc-400"
+              onClick={() => {
+                const allNames = quants.map((q) => q.name);
+                const allSelected = allNames.every((n) => selection.quants?.includes(n));
+                updateSpec({ all_files: false, quants: allSelected ? [] : allNames });
+              }}
+            >
+              {quants.every((q) => selection.quants?.includes(q.name))
+                ? "Clear quants"
+                : "Select all"}
+            </Button>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
             {quants.map((q) => {
-              const checked =
-                selection.all_files || (selection.quants ?? []).includes(q.name);
+              const checked = selection.all_files || (selection.quants ?? []).includes(q.name);
               return (
-                <button
+                <label
                   key={q.name}
-                  type="button"
-                  disabled={selection.all_files}
-                  aria-selected={checked}
-                  onClick={() =>
-                    updateSpec({ quants: toggleInList(selection.quants, q.name) })
-                  }
-                  className="matte flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left disabled:opacity-60 cursor-pointer"
+                  className={cn(
+                    "flex cursor-pointer items-start justify-between gap-2 rounded-lg border px-3 py-2.5 transition-colors",
+                    checked
+                      ? "border-white/25 bg-white/[0.06]"
+                      : "border-white/[0.08] bg-white/[0.015] hover:border-white/16 hover:bg-white/[0.035]",
+                  )}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <CheckboxGlyph checked={checked} />
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() =>
+                        updateSpec({
+                          all_files: false,
+                          quants: toggleInList(selection.quants, q.name),
+                        })
+                      }
+                      className="mt-0.5"
+                    />
                     <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-medium text-zinc-100">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-mono text-xs font-medium text-white">
                           {q.name}
                         </span>
                         {q.recommended && (
-                          <span className="inline-flex items-center gap-1 rounded-full border border-[#3ec46d]/30 bg-[#3ec46d]/10 px-2 py-0.5 font-mono text-[10px] text-[#3ec46d]">
-                            <Sparkles className="size-2.5" strokeWidth={2} />
+                          <Badge variant="success" className="px-1.5 py-0 text-[10px]">
                             Recommended
-                          </span>
+                          </Badge>
                         )}
                       </div>
-                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                        {q.shard_count > 1
-                          ? `${q.shard_count} shards`
-                          : "1 file"}
+                      <p className="mt-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                        {q.shard_count > 1 ? `${q.shard_count} shards` : "1 file"} ·{" "}
+                        {formatBytes(q.total_size)}
                       </p>
                     </div>
                   </div>
-                  <span className="shrink-0 font-mono text-xs text-zinc-300">
-                    {formatBytes(q.total_size)}
-                  </span>
-                </button>
+                </label>
               );
             })}
-          </div>
-        </section>
+          </CardContent>
+        </Card>
       )}
 
       {/* 2. Engram / PLE Tables */}
       {engrams.length > 0 && (
-        <section className="glass rounded-2xl p-5">
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <Layers className="size-4 text-zinc-200" strokeWidth={1.75} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                    Engram / PLE Tables
-                  </p>
-                  <span className="rounded-full border border-[#5b9cf3]/30 bg-[#5b9cf3]/10 px-2 py-0.5 font-mono text-[10px] text-[#5b9cf3]">
-                    --ple
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-500">
-                  Pick engram precision independently from main GGUF weights. Wired automatically into llama-server.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {engrams.map((eg) => {
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Layers className="size-4 text-zinc-400" strokeWidth={1.75} />
+              Engram / PLE Tables ({engrams.length})
+              <Badge variant="outline" className="font-mono text-[10px]">
+                --ple
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {engrams.map((e) => {
               const checked =
-                selection.all_files ||
-                (selection.engram_quants ?? []).includes(eg.name);
-              const firstFile = eg.files[0] ?? "";
+                selection.all_files || (selection.engram_quants ?? []).includes(e.name);
               return (
-                <button
-                  key={eg.name}
-                  type="button"
-                  disabled={selection.all_files}
-                  aria-selected={checked}
-                  onClick={() =>
-                    updateSpec({
-                      engram_quants: toggleInList(selection.engram_quants, eg.name),
-                    })
-                  }
-                  className="matte flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left disabled:opacity-60 cursor-pointer"
+                <label
+                  key={e.name}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
+                    checked
+                      ? "border-white/25 bg-white/[0.06]"
+                      : "border-white/[0.08] bg-white/[0.015] hover:border-white/16 hover:bg-white/[0.035]",
+                  )}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <CheckboxGlyph checked={checked} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-sm font-medium text-zinc-100">
-                          engram-{eg.name}
-                        </span>
-                        <span className="rounded border border-white/10 bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-zinc-300">
-                          --ple
-                        </span>
-                      </div>
-                      <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-500">
-                        {eg.files.length > 1
-                          ? `${eg.files.length} files`
-                          : firstFile}
-                      </p>
-                    </div>
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={() =>
+                      updateSpec({
+                        all_files: false,
+                        engram_quants: toggleInList(selection.engram_quants, e.name),
+                      })
+                    }
+                    className="mt-0.5"
+                  />
+                  <div className="min-w-0">
+                    <span className="font-mono text-xs font-medium text-white">
+                      engram-{e.name}
+                    </span>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-zinc-400 tabular-nums">
+                      {e.files.length} {e.files.length === 1 ? "file" : "files"} ·{" "}
+                      {formatBytes(e.total_size)}
+                    </p>
                   </div>
-                  <span className="shrink-0 font-mono text-xs text-zinc-300">
-                    {formatBytes(eg.total_size)}
-                  </span>
-                </button>
+                </label>
               );
             })}
-          </div>
-        </section>
+          </CardContent>
+        </Card>
       )}
 
       {/* 3. Multimodal Projectors (mmproj) */}
       {mmprojs.length > 0 && (
-        <section className="glass rounded-2xl p-5">
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <Eye className="size-4 text-zinc-200" strokeWidth={1.75} />
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                    Multimodal Projectors (mmproj)
-                  </p>
-                  <span className="rounded-full border border-white/15 bg-white/[0.05] px-2 py-0.5 font-mono text-[10px] text-zinc-300">
-                    --mmproj
-                  </span>
-                </div>
-                <p className="text-xs text-zinc-500">
-                  Required for vision and multimodal inference alongside GGUF weights.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {mmprojs.map((mp) => {
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Eye className="size-4 text-zinc-400" strokeWidth={1.75} />
+              Multimodal Projectors ({mmprojs.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {mmprojs.map((m) => {
+              const list = selection.mmproj_files ?? [];
               const checked =
-                selection.all_files ||
-                (selection.mmproj_files ?? []).includes(mp.path) ||
-                (selection.mmproj_files ?? []).includes(mp.name);
+                selection.all_files || list.includes("*") || list.includes(m.path);
               return (
-                <button
-                  key={mp.path}
-                  type="button"
-                  disabled={selection.all_files}
-                  aria-selected={checked}
-                  onClick={() =>
-                    updateSpec({
-                      mmproj_files: toggleInList(selection.mmproj_files, mp.path),
-                    })
-                  }
-                  className="matte flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left disabled:opacity-60 cursor-pointer"
+                <label
+                  key={m.path}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
+                    checked
+                      ? "border-white/25 bg-white/[0.06]"
+                      : "border-white/[0.08] bg-white/[0.015] hover:border-white/16",
+                  )}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <CheckboxGlyph checked={checked} />
-                    <span className="truncate font-mono text-xs font-medium text-zinc-100">
-                      {mp.name}
-                    </span>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Checkbox
+                      checked={checked}
+                      onCheckedChange={() => {
+                        const base = list.includes("*") ? mmprojs.map((x) => x.path) : list;
+                        updateSpec({
+                          all_files: false,
+                          mmproj_files: toggleInList(base, m.path),
+                        });
+                      }}
+                    />
+                    <span className="truncate font-mono text-xs text-white">{m.path}</span>
                   </div>
-                  <span className="shrink-0 font-mono text-xs text-zinc-300">
-                    {formatBytes(mp.size)}
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
+                    {formatBytes(m.size)}
                   </span>
-                </button>
+                </label>
               );
             })}
-          </div>
-        </section>
+          </CardContent>
+        </Card>
       )}
 
-      {/* 4. Vision / Audio / Model Components */}
+      {/* 4. Vision / Audio / Safetensors Components */}
       {components.length > 0 && (
-        <section className="glass rounded-2xl p-5">
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <FileCode2 className="size-4 text-zinc-200" strokeWidth={1.75} />
-              </div>
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                  Vision / Audio / Model Components
-                </p>
-                <p className="text-xs text-zinc-500">
-                  Select safetensors, diffusion, vision, or audio component bundles.
-                </p>
-              </div>
-            </div>
-            <span className="font-mono text-xs text-zinc-500">
-              {components.length} components
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {components.map((cg) => {
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <FileCode2 className="size-4 text-zinc-400" strokeWidth={1.75} />
+              Model Components ({components.length})
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {components.map((c) => {
               const checked =
-                selection.all_files || (selection.components ?? []).includes(cg.key);
+                selection.all_files || (selection.components ?? []).includes(c.key);
               return (
-                <button
-                  key={cg.key}
-                  type="button"
-                  disabled={selection.all_files}
-                  aria-selected={checked}
-                  onClick={() =>
-                    updateSpec({
-                      components: toggleInList(selection.components, cg.key),
-                    })
-                  }
-                  className="matte flex items-center justify-between gap-3 rounded-xl px-3.5 py-3 text-left disabled:opacity-60 cursor-pointer"
+                <label
+                  key={c.key}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2.5 transition-colors",
+                    checked
+                      ? "border-white/25 bg-white/[0.06]"
+                      : "border-white/[0.08] bg-white/[0.015] hover:border-white/16",
+                  )}
                 >
-                  <div className="flex min-w-0 items-center gap-3">
-                    <CheckboxGlyph checked={checked} />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-medium text-zinc-100">
-                          {cg.label || cg.key}
-                        </span>
-                        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                          {cg.category}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                        {cg.files.length} {cg.files.length === 1 ? "file" : "files"}
-                      </p>
+                  <Checkbox
+                    checked={checked}
+                    onCheckedChange={() =>
+                      updateSpec({
+                        all_files: false,
+                        components: toggleInList(selection.components, c.key),
+                      })
+                    }
+                    className="mt-0.5"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate font-mono text-xs font-medium text-white">
+                        {c.label}
+                      </span>
+                      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                        {c.category}
+                      </Badge>
                     </div>
+                    <p className="mt-0.5 font-mono text-[11px] text-zinc-400 tabular-nums">
+                      {c.files.length} files · {formatBytes(c.total_size)}
+                    </p>
                   </div>
-                  <span className="shrink-0 font-mono text-xs text-zinc-300">
-                    {formatBytes(cg.total_size)}
-                  </span>
-                </button>
+                </label>
               );
             })}
-          </div>
-        </section>
+          </CardContent>
+        </Card>
       )}
 
       {/* 5. Dataset Configs & Splits */}
       {datasetsByConfig.length > 0 && (
-        <section className="glass rounded-2xl p-5">
-          <div className="mb-3.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex size-8 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <Database className="size-4 text-zinc-200" strokeWidth={1.75} />
-              </div>
-              <div>
-                <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-                  Dataset Configs &amp; Splits
-                </p>
-                <p className="text-xs text-zinc-500">
-                  Choose specific dataset configurations and splits to mirror.
-                </p>
-              </div>
-            </div>
-            <span className="font-mono text-xs text-zinc-500">
-              {datasets.length} splits
-            </span>
-          </div>
-
-          <div className="space-y-3">
-            {datasetsByConfig.map(([configName, splits]) => (
-              <div
-                key={configName}
-                className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-3.5"
-              >
-                <div className="mb-2.5 flex items-center justify-between">
-                  <span className="font-mono text-xs font-medium text-zinc-300">
-                    config: {configName}
-                  </span>
-                  <span className="font-mono text-[11px] text-zinc-500">
-                    {formatBytes(splits.reduce((acc, s) => acc + s.total_size, 0))}
-                  </span>
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2">
+              <Database className="size-4 text-zinc-400" strokeWidth={1.75} />
+              Dataset Configs &amp; Splits
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {datasetsByConfig.map(([configName, splits]) => {
+              const cfgSelected =
+                selection.all_files || (selection.dataset_configs ?? []).includes(configName);
+              return (
+                <div
+                  key={configName}
+                  className="rounded-lg border border-white/[0.08] bg-white/[0.015] p-3"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Checkbox
+                      checked={cfgSelected}
+                      onCheckedChange={() =>
+                        updateSpec({
+                          all_files: false,
+                          dataset_configs: toggleInList(selection.dataset_configs, configName),
+                        })
+                      }
+                    />
+                    <span className="font-mono text-xs font-medium text-white">
+                      config: {configName}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {splits.map((s) => {
+                      const splitChecked =
+                        cfgSelected || (selection.dataset_splits ?? []).includes(s.split);
+                      return (
+                        <label
+                          key={`${configName}:${s.split}`}
+                          className={cn(
+                            "flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-xs",
+                            splitChecked
+                              ? "border-white/25 bg-white/[0.06]"
+                              : "border-white/[0.08] bg-white/[0.015]",
+                          )}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Checkbox
+                              checked={splitChecked}
+                              onCheckedChange={() =>
+                                updateSpec({
+                                  all_files: false,
+                                  dataset_splits: toggleInList(selection.dataset_splits, s.split),
+                                })
+                              }
+                            />
+                            <span className="font-mono text-zinc-200">{s.split}</span>
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-zinc-400">
+                            {formatBytes(s.total_size)}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  {splits.map((dg) => {
-                    const splitKey = `${dg.config}/${dg.split}`;
-                    const wantSplits = selection.dataset_splits ?? [];
-                    const wantConfigs = selection.dataset_configs ?? [];
-                    const checked =
-                      selection.all_files ||
-                      wantSplits.includes(splitKey) ||
-                      wantSplits.includes(dg.split) ||
-                      (wantSplits.length === 0 && wantConfigs.includes(dg.config));
-                    return (
-                      <button
-                        key={splitKey}
-                        type="button"
-                        disabled={selection.all_files}
-                        aria-selected={checked}
-                        onClick={() =>
-                          updateSpec({
-                            dataset_configs: [],
-                            dataset_splits: toggleInList(
-                              selection.dataset_splits,
-                              splitKey,
-                            ),
-                          })
-                        }
-                        className="matte flex items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left disabled:opacity-60 cursor-pointer"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <CheckboxGlyph checked={checked} />
-                          <div className="min-w-0">
-                            <span className="font-mono text-xs font-medium text-zinc-100">
-                              {dg.split}
-                            </span>
-                            <span className="ml-2 font-mono text-[11px] text-zinc-500">
-                              ({dg.files.length} files)
-                            </span>
-                          </div>
-                        </div>
-                        <span className="shrink-0 font-mono text-xs text-zinc-300">
-                          {formatBytes(dg.total_size)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
+              );
+            })}
+          </CardContent>
+        </Card>
       )}
 
       {/* 6. Essential Metadata */}
       {metadataFiles.length > 0 && (
-        <section className="glass rounded-2xl p-4">
-          <button
-            type="button"
-            disabled={selection.all_files}
-            aria-selected={selection.all_files || selection.include_meta}
-            onClick={() => updateSpec({ include_meta: !selection.include_meta })}
-            className="flex w-full items-center justify-between gap-3 text-left disabled:opacity-60 cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <CheckboxGlyph checked={selection.all_files || selection.include_meta} />
-              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/[0.05]">
-                <FileText className="size-4 text-zinc-300" strokeWidth={1.75} />
-              </div>
-              <div>
-                <p className="text-sm font-medium text-zinc-100">
-                  Essential Metadata
-                </p>
-                <p className="font-mono text-[11px] text-zinc-500">
-                  README.md, config.json, tokenizer*, chat templates ({metadataFiles.length}{" "}
-                  files)
-                </p>
-              </div>
-            </div>
-            <span className="shrink-0 font-mono text-xs text-zinc-300">
-              {formatBytes(tree.metadata_size)}
+        <Card>
+          <CardContent className="flex items-center justify-between gap-3 p-4">
+            <label className="flex cursor-pointer items-center gap-2.5">
+              <Checkbox
+                checked={selection.all_files || selection.include_meta}
+                onCheckedChange={(v) => updateSpec({ include_meta: Boolean(v) })}
+              />
+              <span className="flex items-center gap-2 text-sm text-zinc-200">
+                <FileText className="size-4 text-zinc-400" strokeWidth={1.75} />
+                Essential metadata ({metadataFiles.length} files · {formatBytes(tree.metadata_size)})
+              </span>
+            </label>
+            <span className="hidden font-mono text-[11px] text-zinc-500 sm:inline">
+              README, config, tokenizer
             </span>
-          </button>
-        </section>
+          </CardContent>
+        </Card>
       )}
 
-      {/* 7. Collapsible Advanced Section: Globs & Full File Tree */}
-      <section className="glass overflow-hidden rounded-2xl">
+      {/* 7. Advanced: File Tree & Include / Exclude Globs */}
+      <Card>
         <button
           type="button"
           onClick={() => setAdvancedOpen((v) => !v)}
-          className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-white/[0.02] cursor-pointer"
+          className="flex w-full cursor-pointer items-center justify-between px-5 py-3.5 text-left hover:bg-white/[0.02]"
         >
-          <div className="flex items-center gap-2.5">
-            {advancedOpen ? (
-              <ChevronDown className="size-4 text-zinc-400" strokeWidth={1.75} />
-            ) : (
-              <ChevronRight className="size-4 text-zinc-400" strokeWidth={1.75} />
-            )}
-            <SlidersHorizontal className="size-4 text-zinc-300" strokeWidth={1.75} />
-            <span className="text-sm font-medium text-zinc-200">
-              Advanced: File Tree &amp; Include / Exclude Globs
-            </span>
-            {hasOverrides && (
-              <span className="rounded-full border border-[#5b9cf3]/30 bg-[#5b9cf3]/10 px-2 py-0.5 font-mono text-[10px] text-[#5b9cf3]">
-                overrides active
-              </span>
-            )}
-          </div>
-          <span className="font-mono text-xs text-zinc-400">
+          <span className="flex items-center gap-2 text-sm font-medium text-zinc-200">
+            <SlidersHorizontal className="size-4 text-zinc-400" strokeWidth={1.75} />
+            Advanced: File tree &amp; include/exclude globs
+          </span>
+          <span className="flex items-center gap-2 font-mono text-xs text-zinc-400">
             {resolved.fileCount} of {totalFiles} selected
+            {advancedOpen ? (
+              <ChevronDown className="size-4" strokeWidth={1.75} />
+            ) : (
+              <ChevronRight className="size-4" strokeWidth={1.75} />
+            )}
           </span>
         </button>
 
-        <AnimatePresence initial={false}>
-          {advancedOpen && (
-            <motion.div
-              key="advanced-body"
-              initial={reducedMotion ? false : { height: 0, opacity: 0 }}
-              animate={{ height: "auto", opacity: 1 }}
-              exit={reducedMotion ? undefined : { height: 0, opacity: 0 }}
-              transition={{ duration: 0.2, ease: "easeOut" }}
-              className="overflow-hidden border-t border-white/[0.08]"
-            >
-              <div className="space-y-4 p-5">
-                {/* Include / Exclude Globs */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400">
-                      Include Globs
-                    </label>
-                    <input
-                      type="text"
-                      value={includeGlobsText}
-                      onChange={(e) => {
-                        setIncludeGlobsText(e.target.value);
-                        updateSpec({ include_globs: parseGlobText(e.target.value) });
-                      }}
-                      placeholder="e.g. *.json, **/*.txt"
-                      className="matte-input w-full rounded-xl px-3.5 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1.5 block font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400">
-                      Exclude Globs
-                    </label>
-                    <input
-                      type="text"
-                      value={excludeGlobsText}
-                      onChange={(e) => {
-                        setExcludeGlobsText(e.target.value);
-                        updateSpec({ exclude_globs: parseGlobText(e.target.value) });
-                      }}
-                      placeholder="e.g. *imatrix*, **/*.md"
-                      className="matte-input w-full rounded-xl px-3.5 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
-                    />
-                  </div>
-                </div>
-
-                {/* File Tree Filter Bar */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="relative flex-1 min-w-[200px]">
-                    <Search
-                      className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500"
-                      strokeWidth={1.75}
-                    />
-                    <input
-                      type="text"
-                      value={treeFilter}
-                      onChange={(e) => setTreeFilter(e.target.value)}
-                      placeholder="Filter file tree by path..."
-                      className="matte-input w-full rounded-xl py-2 pr-3 pl-9 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
-                    />
-                  </div>
-
-                  <div className="relative flex items-center">
-                    <Filter
-                      className="pointer-events-none absolute left-3 size-3.5 text-zinc-500"
-                      strokeWidth={1.75}
-                    />
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      className="matte-input rounded-xl py-2 pr-3 pl-8 font-mono text-xs text-zinc-200"
-                    >
-                      <option value="all">All categories</option>
-                      <option value="gguf_weight">GGUF Weights</option>
-                      <option value="gguf_engram">Engram / PLE</option>
-                      <option value="mmproj">MMProj</option>
-                      <option value="vision">Vision</option>
-                      <option value="audio">Audio</option>
-                      <option value="safetensors">Safetensors</option>
-                      <option value="dataset_data">Dataset Data</option>
-                      <option value="metadata">Metadata</option>
-                      <option value="other">Other</option>
-                    </select>
-                  </div>
-
-                  {hasOverrides && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIncludeGlobsText("");
-                        setExcludeGlobsText("");
-                        updateSpec({
-                          include_globs: [],
-                          exclude_globs: [],
-                          explicit_add: [],
-                          explicit_remove: [],
-                        });
-                      }}
-                      className="matte inline-flex items-center gap-1.5 rounded-xl px-3 py-2 font-mono text-xs text-zinc-300 cursor-pointer"
-                    >
-                      <RotateCcw className="size-3.5" strokeWidth={1.75} />
-                      Reset overrides
-                    </button>
-                  )}
-                </div>
-
-                {/* Scrollable File Tree */}
-                <div className="max-h-80 overflow-y-auto rounded-xl border border-white/[0.08] bg-black/30 divide-y divide-white/[0.05]">
-                  {filteredTreeFiles.length === 0 ? (
-                    <div className="px-4 py-8 text-center font-mono text-xs text-zinc-500">
-                      No files match the current filter.
-                    </div>
-                  ) : (
-                    filteredTreeFiles.map((file) => {
-                      const isChecked = resolved.selectedSet.has(file.path);
-                      const isOverridden =
-                        (selection.explicit_add ?? []).includes(file.path) ||
-                        (selection.explicit_remove ?? []).includes(file.path);
-
-                      return (
-                        <button
-                          key={file.path}
-                          type="button"
-                          onClick={() => handleToggleTreeFile(file.path)}
-                          className={`flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-white/[0.04] cursor-pointer ${
-                            isChecked ? "bg-white/[0.02]" : ""
-                          }`}
-                        >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <CheckboxGlyph checked={isChecked} />
-                            <span
-                              className={`truncate font-mono text-xs ${
-                                isChecked ? "text-zinc-100" : "text-zinc-500"
-                              }`}
-                            >
-                              {file.path}
-                            </span>
-                            <span className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                              {file.category}
-                            </span>
-                            {isOverridden && (
-                              <span className="shrink-0 rounded border border-[#5b9cf3]/30 bg-[#5b9cf3]/10 px-1.5 py-0.5 font-mono text-[10px] text-[#5b9cf3]">
-                                manual
-                              </span>
-                            )}
-                          </div>
-                          <span className="shrink-0 font-mono text-xs text-zinc-400">
-                            {formatBytes(file.size)}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
+        {(advancedOpen || !hasStructuredGroups) && (
+          <CardContent className="space-y-4 border-t border-white/[0.07] pt-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="sel-include-globs">Include globs (comma-separated)</Label>
+                <Input
+                  id="sel-include-globs"
+                  value={includeGlobsText}
+                  onChange={(e) => {
+                    setIncludeGlobsText(e.target.value);
+                    updateSpec({ include_globs: parseGlobText(e.target.value) });
+                  }}
+                  placeholder="e.g. *.json, engram/*.gguf_file"
+                  className="font-mono text-xs"
+                />
               </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </section>
+              <div className="space-y-1.5">
+                <Label htmlFor="sel-exclude-globs">Exclude globs (comma-separated)</Label>
+                <Input
+                  id="sel-exclude-globs"
+                  value={excludeGlobsText}
+                  onChange={(e) => {
+                    setExcludeGlobsText(e.target.value);
+                    updateSpec({ exclude_globs: parseGlobText(e.target.value) });
+                  }}
+                  placeholder="e.g. *imatrix*, *.onnx"
+                  className="font-mono text-xs"
+                />
+              </div>
+            </div>
 
-      {/* Optional repo-edit safety & pull-through toggles */}
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-zinc-500"
+                  strokeWidth={1.75}
+                />
+                <Input
+                  value={treeFilter}
+                  onChange={(e) => setTreeFilter(e.target.value)}
+                  placeholder="Filter file tree..."
+                  className="h-8 pl-8 font-mono text-xs"
+                />
+              </div>
+              <Select value={categoryFilter} onValueChange={setCategoryFilter}>
+                <SelectTrigger className="h-8 w-full font-mono text-xs sm:w-44">
+                  <SelectValue placeholder="Category" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  <SelectItem value="gguf_weight">gguf_weight</SelectItem>
+                  <SelectItem value="gguf_engram">gguf_engram</SelectItem>
+                  <SelectItem value="mmproj">mmproj</SelectItem>
+                  <SelectItem value="vision">vision</SelectItem>
+                  <SelectItem value="audio">audio</SelectItem>
+                  <SelectItem value="safetensors">safetensors</SelectItem>
+                  <SelectItem value="dataset_data">dataset_data</SelectItem>
+                  <SelectItem value="metadata">metadata</SelectItem>
+                  <SelectItem value="other">other</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="max-h-72 divide-y divide-white/[0.05] overflow-y-auto rounded-lg border border-white/[0.08] bg-[#070709]">
+              {filteredTreeFiles.map((f) => {
+                const checked = resolved.selectedSet.has(f.path);
+                return (
+                  <label
+                    key={f.path}
+                    className="flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-xs hover:bg-white/[0.03]"
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => toggleFileExplicit(f.path)}
+                      />
+                      <span className="truncate font-mono text-zinc-200">{f.path}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2">
+                      <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                        {f.category}
+                      </Badge>
+                      <span className="w-20 text-right font-mono text-[11px] tabular-nums text-zinc-400">
+                        {formatBytes(f.size)}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+              {filteredTreeFiles.length === 0 && (
+                <p className="py-6 text-center font-mono text-xs text-zinc-500">
+                  No files match filter.
+                </p>
+              )}
+            </div>
+          </CardContent>
+        )}
+      </Card>
+
+      {/* Extra Policy Options (Repo Detail edit mode) */}
       {(showDetachOption || showAllowPullThroughOption) && (
-        <div className="glass space-y-3 rounded-2xl p-4">
-          {showDetachOption && onDetachDeselectedChange && (
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={detachDeselected}
-                onChange={(e) => onDetachDeselectedChange(e.target.checked)}
-                className="mt-0.5 size-4 rounded border-white/20 bg-white/5 accent-white"
-              />
-              <div>
-                <span className="text-sm font-medium text-zinc-200">
-                  Detach local blobs for deselected files
+        <Card>
+          <CardContent className="space-y-3 p-4">
+            {showAllowPullThroughOption && (
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-zinc-300">
+                <Checkbox
+                  checked={allowPullThroughUnselected}
+                  onCheckedChange={(v) => onAllowPullThroughUnselectedChange?.(Boolean(v))}
+                  className="mt-0.5"
+                />
+                <span>
+                  Allow pull-through to fetch unselected files on demand for this repository.
                 </span>
-                <p className="text-xs text-zinc-500">
-                  Off by default for archival safety. When enabled, deselected files in the active snapshot revert to remote so Blob GC can reclaim disk space.
-                </p>
-              </div>
-            </label>
-          )}
-
-          {showAllowPullThroughOption && onAllowPullThroughUnselectedChange && (
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allowPullThroughUnselected}
-                onChange={(e) => onAllowPullThroughUnselectedChange(e.target.checked)}
-                className="mt-0.5 size-4 rounded border-white/20 bg-white/5 accent-white"
-              />
-              <div>
-                <span className="text-sm font-medium text-zinc-200">
-                  Allow pull-through for unselected files
+              </label>
+            )}
+            {showDetachOption && (
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-zinc-300">
+                <Checkbox
+                  checked={detachDeselected}
+                  onCheckedChange={(v) => onDetachDeselectedChange?.(Boolean(v))}
+                  className="mt-0.5"
+                />
+                <span>
+                  Detach local blobs for deselected files so Blob GC can reclaim their disk space.
                 </span>
-                <p className="text-xs text-zinc-500">
-                  Expose the full snapshot tree on the HF API and stream-cache unselected files on demand when clients request them.
-                </p>
-              </div>
-            </label>
-          )}
-        </div>
+              </label>
+            )}
+          </CardContent>
+        </Card>
       )}
 
-      {/* Sticky live summary & CTA footer */}
-      <div className="sticky bottom-4 z-30">
-        <div className="glass flex flex-col gap-3 rounded-2xl border-white/15 bg-[#0d0d10]/90 p-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Sticky Footer Action Bar */}
+      <div className="sticky bottom-3 z-20 rounded-xl border border-white/15 bg-[#0d0d10]/95 shadow-[0_20px_50px_-15px_rgba(0,0,0,0.95)] backdrop-blur-xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex flex-wrap items-center gap-3">
-            {/* Schedule selector */}
             <div className="flex items-center gap-2">
-              <span className="font-mono text-[11px] uppercase tracking-[0.15em] text-zinc-400">
-                Schedule
-              </span>
-              <select
-                value={currentScheduleValue}
-                onChange={(e) => handleScheduleSelect(e.target.value)}
-                className="matte-input rounded-xl px-3 py-1.5 font-mono text-xs text-zinc-100"
-              >
-                <option value="__off__">Off (Manual only)</option>
-                <option value="0 */6 * * *">Every 6h</option>
-                <option value="0 3 * * *">Daily</option>
-                <option value="0 3 * * 0">Weekly</option>
-                <option value="__custom__">Custom cron...</option>
-              </select>
+              <Label className="text-zinc-400">Schedule</Label>
+              <Select value={scheduleSelectValue} onValueChange={handleScheduleSelect}>
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={OFF_SCHEDULE}>Manual only</SelectItem>
+                  <SelectItem value="default">Global default</SelectItem>
+                  {SCHEDULE_PRESETS.filter((p) => p.value !== "").map((p) => (
+                    <SelectItem key={p.value} value={p.value}>
+                      {p.label}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value={CUSTOM_SCHEDULE}>Custom cron...</SelectItem>
+                </SelectContent>
+              </Select>
               {customCronMode && syncEnabled && (
-                <input
-                  type="text"
+                <Input
                   value={scheduleCron}
-                  onChange={(e) => onScheduleCronChange(e.target.value)}
+                  onChange={(e) => onScheduleChange(e.target.value, true)}
                   placeholder="0 3 * * 0"
-                  className="matte-input w-32 rounded-xl px-2.5 py-1.5 font-mono text-xs text-zinc-100"
+                  className="h-8 w-32 font-mono text-xs"
                 />
               )}
             </div>
 
-            <div className="hidden h-5 w-px bg-white/10 sm:block" />
+            <Separator orientation="vertical" className="hidden h-5 sm:block" />
 
-            {/* Live selection totals */}
-            <div className="flex items-baseline gap-2 font-mono">
-              <span className="text-xs text-zinc-400">Selected:</span>
-              <span className="text-sm font-semibold text-white">
-                {formatBytes(resolved.totalSize)}
-              </span>
-              <span className="text-xs text-zinc-500">
-                ({resolved.fileCount} {resolved.fileCount === 1 ? "file" : "files"})
-              </span>
-            </div>
+            <span className="font-mono text-xs tabular-nums text-zinc-300">
+              {resolved.fileCount} files ·{" "}
+              <strong className="text-white">{formatBytes(resolved.totalSize)}</strong>
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
             {secondaryAction && (
-              <button
+              <Button
                 type="button"
+                variant="secondary"
+                size="sm"
                 disabled={secondaryAction.loading}
                 onClick={secondaryAction.onClick}
-                className="matte inline-flex h-10 items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium text-zinc-200 disabled:opacity-50 cursor-pointer"
               >
                 {secondaryAction.label}
-              </button>
+              </Button>
             )}
-            <button
+            <Button
               type="button"
+              size="sm"
               disabled={submitting || resolved.fileCount === 0}
               onClick={onSubmit}
-              className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-white px-5 text-sm font-medium text-zinc-950 transition-opacity hover:opacity-90 disabled:opacity-40 cursor-pointer"
             >
               {submitting ? "Working..." : submitLabel}
-            </button>
+            </Button>
           </div>
         </div>
       </div>

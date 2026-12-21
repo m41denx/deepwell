@@ -1,32 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
-import { motion, useReducedMotion } from "motion/react";
+import { RefreshCw, RotateCcw, Square } from "lucide-react";
+import { api, type SyncJob } from "@/lib/api";
+import { formatBytes, formatETA, formatRelativeTime, formatSpeed } from "@/lib/format";
+import { useSSE } from "@/lib/sse";
+import { StatusBadge } from "@/components/StatusBadge";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
-  ChevronDown,
-  ChevronRight,
-  RefreshCw,
-  RotateCw,
-  Square,
-} from "lucide-react";
-import { api, type SyncJob } from "../lib/api";
-import {
-  formatBytes,
-  formatETA,
-  formatRelativeTime,
-  formatSpeed,
-} from "../lib/format";
-import { useSSE } from "../lib/sse";
-import { StatusBadge } from "../components/StatusBadge";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 
 export function JobsPage() {
-  const reducedMotion = useReducedMotion();
   const { progressByJob, jobUpdates, lastJobEventAt } = useSSE();
 
   const [jobs, setJobs] = useState<SyncJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [busyJobId, setBusyJobId] = useState<number | null>(null);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
 
   const loadJobs = useCallback(async () => {
     try {
@@ -48,113 +45,82 @@ export function JobsPage() {
     const map = new Map<number, SyncJob>();
     for (const j of jobs) map.set(j.id, j);
     for (const j of Object.values(jobUpdates)) {
-      const existing = map.get(j.id);
-      map.set(j.id, { ...existing, ...j, repository: j.repository ?? existing?.repository });
+      const prev = map.get(j.id);
+      map.set(j.id, prev ? { ...prev, ...j, repository: j.repository ?? prev.repository } : j);
     }
     return Array.from(map.values()).sort((a, b) => b.id - a.id);
   }, [jobs, jobUpdates]);
 
-  const activeJobs = useMemo(
-    () => mergedJobs.filter((j) => j.status === "queued" || j.status === "running"),
-    [mergedJobs],
-  );
-  const historyJobs = useMemo(
-    () => mergedJobs.filter((j) => j.status !== "queued" && j.status !== "running"),
-    [mergedJobs],
-  );
+  const activeJobs = mergedJobs.filter((j) => j.status === "queued" || j.status === "running");
+  const historyJobs = mergedJobs.filter((j) => j.status !== "queued" && j.status !== "running");
 
-  const handleCancel = async (jobId: number) => {
-    setBusyJobId(jobId);
+  const handleCancel = async (id: number) => {
+    setBusyId(id);
     try {
-      await api.cancelJob(jobId);
+      await api.cancelJob(id);
       await loadJobs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to cancel job");
+      setError(err instanceof Error ? err.message : "Cancel failed");
     } finally {
-      setBusyJobId(null);
+      setBusyId(null);
     }
   };
 
-  const handleRetry = async (jobId: number) => {
-    setBusyJobId(jobId);
+  const handleRetry = async (id: number) => {
+    setBusyId(id);
     try {
-      await api.retryJob(jobId);
+      await api.retryJob(id);
       await loadJobs();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to retry job");
+      setError(err instanceof Error ? err.message : "Retry failed");
     } finally {
-      setBusyJobId(null);
+      setBusyId(null);
     }
   };
 
   return (
-    <motion.div
-      initial={reducedMotion ? false : { opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.22, ease: "easeOut" }}
-      className="space-y-6"
-    >
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="font-mono text-xs uppercase tracking-[0.2em] text-zinc-400">
-            Transfer Queue
+          <h1 className="text-xl font-semibold tracking-tight text-white">Jobs</h1>
+          <p className="text-xs text-zinc-400">
+            Active transfer queue and synchronization history.
           </p>
-          <h1 className="mt-1.5 text-3xl font-semibold tracking-tight text-white">
-            Sync Jobs.{" "}
-            <span className="text-zinc-500">Resumable, verified transfers.</span>
-          </h1>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadJobs()}
-          className="matte inline-flex h-10 items-center gap-2 rounded-xl px-4 text-sm text-zinc-300 cursor-pointer"
-        >
+        <Button type="button" variant="secondary" size="sm" onClick={() => void loadJobs()}>
           <RefreshCw className="size-3.5" strokeWidth={1.75} />
           Refresh
-        </button>
+        </Button>
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
+        <div className="rounded-lg border border-[#ef4d4d]/30 bg-[#ef4d4d]/10 px-4 py-3 text-sm text-[#ef4d4d]">
           {error}
         </div>
       )}
 
-      {/* Active Queue */}
-      <section className="glass rounded-2xl p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-              In Progress
-            </p>
-            <h2 className="mt-0.5 text-lg font-medium text-white">
-              Active Queue ({activeJobs.length})
-            </h2>
-          </div>
-        </div>
-
-        {activeJobs.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-white/10 py-8 text-center font-mono text-xs text-zinc-500">
-            No running or queued transfer jobs.
-          </p>
-        ) : (
-          <div className="space-y-3">
+      {activeJobs.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle>Active Queue ({activeJobs.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
             {activeJobs.map((job) => {
               const prog = progressByJob[job.id];
               const bytesDone = prog ? prog.bytes_done : job.transferred_bytes;
               const bytesTotal = prog ? prog.bytes_total : job.total_bytes;
               const pct =
                 bytesTotal > 0 ? Math.min(100, Math.round((bytesDone / bytesTotal) * 100)) : 0;
-              const currentFile = prog?.file || job.current_file || "Starting transfer...";
+              const currentFile = prog?.file || job.current_file || "Preparing...";
               const repoLabel =
                 prog?.repo_id || job.repository?.repo_id || `Repo #${job.repository_id}`;
 
               return (
                 <div
                   key={job.id}
-                  className="rounded-xl border border-white/10 bg-white/[0.025] p-4"
+                  className="rounded-lg border border-white/10 bg-white/[0.02] p-3.5"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-xs text-zinc-500">#{job.id}</span>
@@ -165,158 +131,129 @@ export function JobsPage() {
                           {repoLabel}
                         </Link>
                         <StatusBadge status={job.status} />
-                        <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                          {job.trigger}
-                        </span>
+                        <Badge variant="outline">{job.trigger}</Badge>
                       </div>
                       <p className="mt-1 truncate font-mono text-xs text-zinc-400">
                         {currentFile}
                       </p>
                     </div>
-                    <button
+                    <Button
                       type="button"
-                      disabled={busyJobId === job.id}
+                      variant="secondary"
+                      size="sm"
+                      disabled={busyId === job.id}
                       onClick={() => void handleCancel(job.id)}
-                      className="matte inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs text-zinc-300 hover:border-[#ef4d4d]/40 hover:text-[#ef4d4d] disabled:opacity-45 cursor-pointer"
                     >
                       <Square className="size-3" strokeWidth={2} />
                       Cancel
-                    </button>
+                    </Button>
                   </div>
 
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
-                    <motion.div
-                      className="h-full rounded-full bg-[#5b9cf3]"
-                      initial={false}
-                      animate={{ width: `${pct}%` }}
-                      transition={reducedMotion ? { duration: 0 } : { duration: 0.25, ease: "easeOut" }}
+                    <div
+                      className="h-full rounded-full bg-[#5b9cf3] transition-[width] duration-200"
+                      style={{ width: `${pct}%` }}
                     />
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-zinc-400">
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] tabular-nums text-zinc-400">
                     <span>
                       {formatBytes(bytesDone)} / {formatBytes(bytesTotal)} ({pct}%)
-                      {(prog?.total_files ?? job.total_files) > 0 &&
-                        ` · ${prog?.completed_files ?? job.completed_files}/${prog?.total_files ?? job.total_files} files`}
                     </span>
                     <span>
                       {prog && prog.speed_bps > 0
                         ? `${formatSpeed(prog.speed_bps)} · ETA ${formatETA(prog.eta_seconds)}`
-                        : job.status === "queued"
-                          ? "Waiting for worker slot..."
-                          : "Transferring..."}
+                        : job.status}
                     </span>
                   </div>
                 </div>
               );
             })}
-          </div>
-        )}
-      </section>
+          </CardContent>
+        </Card>
+      )}
 
-      {/* Historical Jobs */}
-      <section className="glass rounded-2xl p-6">
-        <div className="mb-4 flex items-center justify-between">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-              History
-            </p>
-            <h2 className="mt-0.5 text-lg font-medium text-white">
-              Past Jobs ({historyJobs.length})
-            </h2>
-          </div>
-        </div>
-
+      <Card className="overflow-hidden">
+        <CardHeader className="pb-3">
+          <CardTitle>History</CardTitle>
+        </CardHeader>
         {loading ? (
-          <div className="h-32 animate-pulse rounded-xl bg-white/[0.03]" />
+          <CardContent className="py-8 text-center text-sm text-zinc-400">
+            Loading jobs...
+          </CardContent>
         ) : historyJobs.length === 0 ? (
-          <p className="py-8 text-center font-mono text-xs text-zinc-500">
-            No completed or failed jobs yet.
-          </p>
+          <CardContent className="py-10 text-center text-xs text-zinc-500">
+            No completed jobs yet.
+          </CardContent>
         ) : (
-          <div className="divide-y divide-white/[0.06]">
-            {historyJobs.map((job) => {
-              const expanded = expandedId === job.id;
-              const repoLabel = job.repository?.repo_id || `Repo #${job.repository_id}`;
-              const canRetry = job.status === "failed" || job.status === "canceled";
-
-              return (
-                <div key={job.id} className="py-3 first:pt-0 last:pb-0">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setExpandedId(expanded ? null : job.id)}
-                        aria-label="Toggle job details"
-                        className="text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                      >
-                        {expanded ? (
-                          <ChevronDown className="size-4" strokeWidth={1.75} />
-                        ) : (
-                          <ChevronRight className="size-4" strokeWidth={1.75} />
-                        )}
-                      </button>
-                      <span className="font-mono text-xs text-zinc-500">#{job.id}</span>
-                      <Link
-                        href={`/library/${job.repository_id}`}
-                        className="truncate font-mono text-xs font-medium text-zinc-100 hover:underline"
-                      >
-                        {repoLabel}
-                      </Link>
-                      <StatusBadge status={job.status} />
-                      <span className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-                        {job.trigger}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-400">
-                      <span>
-                        {job.completed_files}/{job.total_files} files ·{" "}
-                        {formatBytes(job.transferred_bytes || job.total_bytes)}
-                      </span>
+          <Table>
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead>ID</TableHead>
+                <TableHead>Repository</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Trigger</TableHead>
+                <TableHead>Transferred</TableHead>
+                <TableHead>Finished</TableHead>
+                <TableHead className="text-right">Action</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {historyJobs.map((job) => (
+                <TableRow key={job.id}>
+                  <TableCell className="font-mono text-xs text-zinc-500">#{job.id}</TableCell>
+                  <TableCell>
+                    <Link
+                      href={`/library/${job.repository_id}`}
+                      className="font-mono text-xs font-medium text-white hover:underline"
+                    >
+                      {job.repository?.repo_id || `Repo #${job.repository_id}`}
+                    </Link>
+                    {job.error_message && (
+                      <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-[#ef4d4d]">
+                        {job.error_message}
+                      </p>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    <StatusBadge status={job.status} />
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline">{job.trigger}</Badge>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs tabular-nums text-zinc-300">
+                    {formatBytes(job.transferred_bytes)}
+                    {job.total_files > 0 && (
                       <span className="text-zinc-500">
-                        {formatRelativeTime(job.finished_at ?? job.created_at)}
+                        {" "}
+                        ({job.completed_files}/{job.total_files})
                       </span>
-                      {canRetry && (
-                        <button
-                          type="button"
-                          disabled={busyJobId === job.id}
-                          onClick={() => void handleRetry(job.id)}
-                          className="matte inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] text-zinc-200 disabled:opacity-45 cursor-pointer"
-                        >
-                          <RotateCw className="size-3" strokeWidth={1.75} />
-                          Retry
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {expanded && (
-                    <div className="mt-3 ml-6 space-y-2 rounded-xl border border-white/[0.08] bg-black/40 p-3.5 font-mono text-xs">
-                      {job.error_message && (
-                        <div className="text-[#ef4d4d]">
-                          Error: {job.error_message}
-                        </div>
-                      )}
-                      {job.summary_json && (
-                        <pre className="overflow-x-auto whitespace-pre-wrap text-[11px] text-zinc-300">
-                          {job.summary_json}
-                        </pre>
-                      )}
-                      {!job.error_message && !job.summary_json && (
-                        <p className="text-zinc-500">
-                          Completed {job.completed_files} of {job.total_files} files (
-                          {formatBytes(job.transferred_bytes)}).
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs tabular-nums text-zinc-400">
+                    {formatRelativeTime(job.finished_at ?? job.created_at)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    {(job.status === "failed" || job.status === "canceled") && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={busyId === job.id}
+                        onClick={() => void handleRetry(job.id)}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        <RotateCcw className="size-3" strokeWidth={1.75} />
+                        Retry
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         )}
-      </section>
-    </motion.div>
+      </Card>
+    </div>
   );
 }

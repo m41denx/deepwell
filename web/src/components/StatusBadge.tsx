@@ -1,6 +1,7 @@
-import { motion, useReducedMotion } from "motion/react";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 
-export type BadgeVariant =
+type KnownStatus =
   | "synced"
   | "syncing"
   | "partial"
@@ -16,163 +17,51 @@ export type BadgeVariant =
   | "queued"
   | "running"
   | "completed"
-  | "canceled"
-  | "curated"
-  | "pull_through";
+  | "canceled";
 
-interface BadgeStyle {
+interface StatusConfig {
   label: string;
-  classes: string;
-  dotColor: string;
-  pulse?: boolean;
+  variant: NonNullable<BadgeProps["variant"]>;
+  dot: string;
 }
 
-const STYLES: Record<BadgeVariant, BadgeStyle> = {
-  synced: {
-    label: "Synced",
-    classes: "border-[#3ec46d]/30 bg-[#3ec46d]/10 text-[#3ec46d]",
-    dotColor: "bg-[#3ec46d]",
-  },
-  present: {
-    label: "Present",
-    classes: "border-[#3ec46d]/30 bg-[#3ec46d]/10 text-[#3ec46d]",
-    dotColor: "bg-[#3ec46d]",
-  },
-  completed: {
-    label: "Completed",
-    classes: "border-[#3ec46d]/30 bg-[#3ec46d]/10 text-[#3ec46d]",
-    dotColor: "bg-[#3ec46d]",
-  },
-  syncing: {
-    label: "Syncing",
-    classes: "border-[#5b9cf3]/30 bg-[#5b9cf3]/10 text-[#5b9cf3]",
-    dotColor: "bg-[#5b9cf3]",
-    pulse: true,
-  },
-  downloading: {
-    label: "Downloading",
-    classes: "border-[#5b9cf3]/30 bg-[#5b9cf3]/10 text-[#5b9cf3]",
-    dotColor: "bg-[#5b9cf3]",
-    pulse: true,
-  },
-  running: {
-    label: "Running",
-    classes: "border-[#5b9cf3]/30 bg-[#5b9cf3]/10 text-[#5b9cf3]",
-    dotColor: "bg-[#5b9cf3]",
-    pulse: true,
-  },
-  queued: {
-    label: "Queued",
-    classes: "border-[#5b9cf3]/25 bg-[#5b9cf3]/10 text-[#5b9cf3]",
-    dotColor: "bg-[#5b9cf3]",
-    pulse: true,
-  },
-  pull_through: {
-    label: "Pull-Through",
-    classes: "border-[#5b9cf3]/30 bg-[#5b9cf3]/10 text-[#5b9cf3]",
-    dotColor: "bg-[#5b9cf3]",
-  },
-  partial: {
-    label: "Partial",
-    classes: "border-[#eab308]/30 bg-[#eab308]/10 text-[#eab308]",
-    dotColor: "bg-[#eab308]",
-  },
-  pending: {
-    label: "Pending",
-    classes: "border-white/15 bg-white/[0.05] text-zinc-300",
-    dotColor: "bg-zinc-400",
-  },
-  upstream_gone: {
-    label: "Upstream Gone",
-    classes: "border-[#eab308]/35 bg-[#eab308]/12 text-[#eab308]",
-    dotColor: "bg-[#eab308]",
-  },
-  upstream_restricted: {
-    label: "Restricted",
-    classes: "border-[#eab308]/35 bg-[#eab308]/12 text-[#eab308]",
-    dotColor: "bg-[#eab308]",
-  },
-  soft_takedown_review: {
-    label: "Takedown Review",
-    classes: "border-[#eab308]/40 bg-[#eab308]/15 text-[#eab308]",
-    dotColor: "bg-[#eab308]",
-    pulse: true,
-  },
-  error: {
-    label: "Error",
-    classes: "border-[#ef4d4d]/35 bg-[#ef4d4d]/10 text-[#ef4d4d]",
-    dotColor: "bg-[#ef4d4d]",
-  },
-  failed: {
-    label: "Failed",
-    classes: "border-[#ef4d4d]/35 bg-[#ef4d4d]/10 text-[#ef4d4d]",
-    dotColor: "bg-[#ef4d4d]",
-  },
-  canceled: {
-    label: "Canceled",
-    classes: "border-white/15 bg-white/[0.04] text-zinc-400",
-    dotColor: "bg-zinc-500",
-  },
-  remote: {
-    label: "Remote",
-    classes: "border-white/12 bg-white/[0.03] text-zinc-400",
-    dotColor: "bg-zinc-500",
-  },
-  curated: {
-    label: "Curated",
-    classes: "border-white/15 bg-white/[0.05] text-zinc-200",
-    dotColor: "bg-zinc-200",
-  },
+const STATUS_MAP: Record<KnownStatus, StatusConfig> = {
+  synced: { label: "Synced", variant: "success", dot: "bg-[#3ec46d]" },
+  present: { label: "Present", variant: "success", dot: "bg-[#3ec46d]" },
+  completed: { label: "Completed", variant: "success", dot: "bg-[#3ec46d]" },
+  syncing: { label: "Syncing", variant: "info", dot: "bg-[#5b9cf3]" },
+  running: { label: "Running", variant: "info", dot: "bg-[#5b9cf3]" },
+  downloading: { label: "Downloading", variant: "info", dot: "bg-[#5b9cf3]" },
+  queued: { label: "Queued", variant: "info", dot: "bg-[#5b9cf3]" },
+  partial: { label: "Partial", variant: "warning", dot: "bg-[#eab308]" },
+  upstream_gone: { label: "Upstream Gone", variant: "warning", dot: "bg-[#eab308]" },
+  upstream_restricted: { label: "Restricted", variant: "warning", dot: "bg-[#eab308]" },
+  soft_takedown_review: { label: "Takedown Review", variant: "warning", dot: "bg-[#eab308]" },
+  error: { label: "Error", variant: "destructive", dot: "bg-[#ef4d4d]" },
+  failed: { label: "Failed", variant: "destructive", dot: "bg-[#ef4d4d]" },
+  pending: { label: "Pending", variant: "secondary", dot: "bg-zinc-400" },
+  remote: { label: "Remote", variant: "outline", dot: "bg-zinc-500" },
+  canceled: { label: "Canceled", variant: "outline", dot: "bg-zinc-500" },
 };
 
-export interface StatusBadgeProps {
+interface StatusBadgeProps {
   status: string;
   label?: string;
-  size?: "sm" | "md";
-  hideDot?: boolean;
   className?: string;
 }
 
-export function StatusBadge({
-  status,
-  label,
-  size = "sm",
-  hideDot = false,
-  className = "",
-}: StatusBadgeProps) {
-  const reducedMotion = useReducedMotion();
-  const style = STYLES[status as BadgeVariant] ?? {
-    label: status.replace(/_/g, " "),
-    classes: "border-white/15 bg-white/[0.05] text-zinc-300",
-    dotColor: "bg-zinc-400",
+export function StatusBadge({ status, label, className }: StatusBadgeProps) {
+  const key = status.toLowerCase() as KnownStatus;
+  const cfg = STATUS_MAP[key] ?? {
+    label: status || "Unknown",
+    variant: "secondary" as const,
+    dot: "bg-zinc-400",
   };
 
-  const sizeClass =
-    size === "md" ? "px-2.5 py-1 text-xs gap-2" : "px-2 py-0.5 text-[11px] gap-1.5";
-
   return (
-    <span
-      className={`inline-flex items-center rounded-full border font-mono font-medium tracking-tight whitespace-nowrap ${style.classes} ${sizeClass} ${className}`}
-    >
-      {!hideDot && (
-        <span className="relative flex size-1.5 shrink-0 items-center justify-center">
-          {style.pulse && !reducedMotion && (
-            <motion.span
-              className={`absolute inset-0 rounded-full ${style.dotColor}`}
-              initial={{ scale: 1, opacity: 0.7 }}
-              animate={{ scale: [1, 2.2, 2.2], opacity: [0.7, 0, 0] }}
-              transition={{
-                duration: 1.8,
-                times: [0, 0.7, 1],
-                repeat: Infinity,
-                ease: "easeInOut",
-              }}
-            />
-          )}
-          <span className={`relative size-1.5 rounded-full ${style.dotColor}`} />
-        </span>
-      )}
-      <span>{label ?? style.label}</span>
-    </span>
+    <Badge variant={cfg.variant} className={cn("gap-1.5", className)}>
+      <span className={cn("size-1.5 shrink-0 rounded-full", cfg.dot)} aria-hidden="true" />
+      <span>{label ?? cfg.label}</span>
+    </Badge>
   );
 }

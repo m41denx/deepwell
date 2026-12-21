@@ -199,12 +199,15 @@ func (c *HTTPClient) Search(ctx context.Context, q SearchQuery) ([]RemoteRepo, e
 	if filter := strings.TrimSpace(q.Filter); filter != "" {
 		params.Set("filter", filter)
 	}
-	if sortBy := strings.TrimSpace(q.Sort); sortBy != "" {
+	if sortBy := normalizeSearchSort(q.Sort); sortBy != "" {
 		params.Set("sort", sortBy)
 		params.Set("direction", "-1")
 	}
 	if q.Limit > 0 {
 		params.Set("limit", strconv.Itoa(q.Limit))
+	}
+	for _, field := range searchExpandFields(kind) {
+		params.Add("expand", field)
 	}
 
 	endpoint := fmt.Sprintf("%s/api/%s", baseURL, kind.Plural())
@@ -253,6 +256,35 @@ func (c *HTTPClient) Search(ctx context.Context, q SearchQuery) ([]RemoteRepo, e
 		})
 	}
 	return results, nil
+}
+
+func normalizeSearchSort(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "":
+		return ""
+	case "trending", "trendingscore", "trending_score":
+		return "trendingScore"
+	case "downloads":
+		return "downloads"
+	case "downloadsalltime", "downloads_all_time":
+		return "downloadsAllTime"
+	case "likes":
+		return "likes"
+	case "lastmodified", "last_modified", "updated":
+		return "lastModified"
+	case "createdat", "created_at", "created":
+		return "createdAt"
+	default:
+		return strings.TrimSpace(raw)
+	}
+}
+
+func searchExpandFields(kind RepoKind) []string {
+	fields := []string{"author", "downloads", "likes", "lastModified", "gated", "private", "tags"}
+	if kind == KindModel {
+		fields = append(fields, "pipeline_tag")
+	}
+	return fields
 }
 
 // RepoInfo fetches repository metadata for a model or dataset at the given revision.

@@ -990,3 +990,27 @@ func TestParseNextLinkEdgeCases(t *testing.T) {
 	}
 }
 
+func TestSearchSortNormalizationAndExpand(t *testing.T) {
+	var gotSort string
+	var gotExpand []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotSort = r.URL.Query().Get("sort")
+		gotExpand = r.URL.Query()["expand"]
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[]`)
+	}))
+	defer srv.Close()
+
+	client := NewHTTPClient(Options{ConfigProvider: StaticConfig(srv.URL, "")})
+	if _, err := client.Search(context.Background(), SearchQuery{Kind: KindModel, Sort: "trending", Limit: 5}); err != nil {
+		t.Fatalf("Search(trending) error: %v", err)
+	}
+	if gotSort != "trendingScore" {
+		t.Fatalf("sort = %q, want trendingScore", gotSort)
+	}
+	if len(gotExpand) == 0 {
+		t.Fatalf("expected expand query params to be sent")
+	}
+}
+
+

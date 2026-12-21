@@ -5,9 +5,7 @@ BINARY := deepwell
 all: build
 
 build-web:
-	pnpm --dir web install --frozen-lockfile
-	pnpm --dir web typecheck
-	pnpm --dir web build
+	cd web && bun install --frozen-lockfile && bun run typecheck && bun run build
 	rm -rf internal/web/dist
 	mkdir -p internal/web/dist
 	cp -R web/dist/. internal/web/dist/
@@ -19,8 +17,7 @@ test-go:
 	go test -race -count=1 ./...
 
 test-web:
-	pnpm --dir web typecheck
-	pnpm --dir web test
+	cd web && bun run typecheck && bun run test
 
 test: test-go test-web
 
