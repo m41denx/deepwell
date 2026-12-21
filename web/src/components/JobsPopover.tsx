@@ -5,12 +5,15 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
 import { api, type SyncJob } from "@/lib/api";
-import { formatBytes, formatETA, formatRelativeTime, formatSpeed } from "@/lib/format";
+import { formatBytes, formatRelativeTime } from "@/lib/format";
+import { describeJobStage, describeJobSubtitle } from "@/lib/jobPhase";
 import { useSSE } from "@/lib/sse";
 import { cn } from "@/lib/utils";
+import { ModelIcon } from "@/components/ModelIcon";
 import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,6 +27,7 @@ export function JobsPopover() {
   const [jobs, setJobs] = useState<SyncJob[]>([]);
   const [loading, setLoading] = useState(false);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadJobs = useCallback(async () => {
@@ -39,7 +43,6 @@ export function JobsPopover() {
     }
   }, []);
 
-  // Load once on mount and whenever job SSE events arrive or popover opens
   useEffect(() => {
     void loadJobs();
   }, [loadJobs, lastJobEventAt]);
@@ -71,7 +74,7 @@ export function JobsPopover() {
     () =>
       mergedJobs
         .filter((j) => j.status !== "queued" && j.status !== "running" && j.status !== "paused")
-        .slice(0, 6),
+        .slice(0, 8),
     [mergedJobs],
   );
 
@@ -95,6 +98,22 @@ export function JobsPopover() {
       setError(err instanceof Error ? err.message : "Action failed");
     } finally {
       setBusyId(null);
+    }
+  };
+
+  const handleClearRecent = async () => {
+    setClearing(true);
+    setError(null);
+    try {
+      await api.clearRecentJobs();
+      setJobs((prev) =>
+        prev.filter((j) => j.status === "queued" || j.status === "running" || j.status === "paused"),
+      );
+      await loadJobs();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to clear recent jobs");
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -139,14 +158,14 @@ export function JobsPopover() {
         </Button>
       </PopoverTrigger>
 
-      <PopoverContent align="end" className="w-[380px] p-0 sm:w-[420px]">
+      <PopoverContent align="end" className="w-[380px] p-0 sm:w-[430px]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
           <div className="flex items-center gap-2">
             <h3 className="text-xs font-medium text-zinc-100">Background jobs</h3>
             {runningCount > 0 ? (
               <Badge variant="info" className="px-1.5 py-0 text-[10px] tabular-nums">
-                {runningCount} running
+                {runningCount} active
               </Badge>
             ) : pausedCount > 0 ? (
               <Badge variant="warning" className="px-1.5 py-0 text-[10px] tabular-nums">
@@ -182,36 +201,36 @@ export function JobsPopover() {
                 const bytesTotal = prog ? prog.bytes_total : job.total_bytes;
                 const pct =
                   bytesTotal > 0 ? Math.min(100, Math.round((bytesDone / bytesTotal) * 100)) : 0;
-                const currentFile = prog?.file || job.current_file || "Preparing...";
+                const subtitle = describeJobSubtitle(job, prog);
+                const stage = describeJobStage(job, prog, pct);
                 const repoLabel =
                   prog?.repo_id || job.repository?.repo_id || `Repo #${job.repository_id}`;
                 const isPaused = job.status === "paused";
+                const isQueued = job.status === "queued";
                 const isBusy = busyId === job.id;
 
                 return (
                   <div key={job.id} className="space-y-2.5 px-4 py-3.5">
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={cn(
-                              "size-2 shrink-0 rounded-full",
-                              isPaused ? "bg-[#eab308]" : "bg-[#5b9cf3]",
-                            )}
-                            title={isPaused ? "Paused" : job.status === "queued" ? "Queued" : "Downloading"}
-                            aria-label={isPaused ? "Paused" : job.status}
-                          />
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        <ModelIcon
+                          repoId={repoLabel}
+                          kind={job.repository?.kind}
+                          size="sm"
+                          className="mt-0.5"
+                        />
+                        <div className="min-w-0 space-y-0.5">
                           <Link
                             href={`/library/${job.repository_id}`}
                             onClick={() => setOpen(false)}
-                            className="min-w-0 truncate hover:underline"
+                            className="block min-w-0 truncate hover:underline"
                           >
                             <RepoName repoId={repoLabel} size="sm" />
                           </Link>
+                          <p className="truncate font-mono text-[11px] text-zinc-500">
+                            {subtitle}
+                          </p>
                         </div>
-                        <p className="truncate pl-4 font-mono text-[11px] text-zinc-500">
-                          {currentFile}
-                        </p>
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
@@ -256,7 +275,11 @@ export function JobsPopover() {
                       <div
                         className={cn(
                           "h-full rounded-full transition-[width] duration-200",
-                          isPaused ? "bg-[#eab308]" : "bg-[#5b9cf3]",
+                          isPaused
+                            ? "bg-[#eab308]"
+                            : isQueued
+                              ? "bg-zinc-500"
+                              : "bg-[#5b9cf3]",
                         )}
                         style={{ width: `${pct}%` }}
                       />
@@ -264,15 +287,13 @@ export function JobsPopover() {
 
                     <div className="flex items-center justify-between gap-2 font-mono text-[11px] text-zinc-400 tabular-nums">
                       <span>
-                        {formatBytes(bytesDone)} / {formatBytes(bytesTotal)} ({pct}%)
+                        {bytesTotal > 0
+                          ? `${formatBytes(bytesDone)} / ${formatBytes(bytesTotal)} (${pct}%)`
+                          : isPaused
+                            ? "Paused"
+                            : "0 B"}
                       </span>
-                      <span>
-                        {isPaused
-                          ? "paused"
-                          : prog && prog.speed_bps > 0
-                            ? `${formatSpeed(prog.speed_bps)}  ETA ${formatETA(prog.eta_seconds)}`
-                            : job.status}
-                      </span>
+                      <span className="truncate text-right">{stage}</span>
                     </div>
                   </div>
                 );
@@ -283,60 +304,69 @@ export function JobsPopover() {
           {/* Recent Finished Jobs */}
           {recentJobs.length > 0 && (
             <div>
-              <div className="px-4 pt-2.5 pb-1 text-[11px] font-medium text-zinc-500">
-                Recent
+              <div className="flex items-center justify-between px-4 pt-2.5 pb-1">
+                <span className="text-[11px] font-medium text-zinc-500">Recent</span>
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => void handleClearRecent()}
+                  className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-zinc-500 transition-colors hover:text-zinc-200 disabled:opacity-50"
+                >
+                  <Trash2 className="size-3" strokeWidth={1.75} />
+                  {clearing ? "Clearing…" : "Clear"}
+                </button>
               </div>
               <div className="divide-y divide-white/[0.05]">
-                {recentJobs.map((job) => (
-                  <div
-                    key={job.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={cn(
-                            "size-1.5 shrink-0 rounded-full",
-                            job.status === "completed"
-                              ? "bg-[#3ec46d]"
-                              : job.status === "failed"
-                                ? "bg-[#ef4d4d]"
-                                : "bg-zinc-500",
-                          )}
-                          title={job.status}
-                          aria-label={job.status}
-                        />
-                        <Link
-                          href={`/library/${job.repository_id}`}
-                          onClick={() => setOpen(false)}
-                          className="min-w-0 truncate hover:underline"
-                        >
-                          <RepoName
-                            repoId={job.repository?.repo_id || `Repo #${job.repository_id}`}
-                            size="sm"
-                          />
-                        </Link>
+                {recentJobs.map((job) => {
+                  const repoLabel = job.repository?.repo_id || `Repo #${job.repository_id}`;
+                  return (
+                    <div
+                      key={job.id}
+                      className="flex items-center justify-between gap-3 px-4 py-2.5"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <ModelIcon repoId={repoLabel} kind={job.repository?.kind} size="sm" />
+                        <div className="min-w-0 space-y-0.5">
+                          <Link
+                            href={`/library/${job.repository_id}`}
+                            onClick={() => setOpen(false)}
+                            className="block min-w-0 truncate hover:underline"
+                          >
+                            <RepoName repoId={repoLabel} size="sm" />
+                          </Link>
+                          <div className="flex items-center gap-2 text-[11px] text-zinc-500 tabular-nums">
+                            <span
+                              className={cn(
+                                job.status === "completed"
+                                  ? "text-[#3ec46d]"
+                                  : job.status === "failed"
+                                    ? "text-[#ef4d4d]"
+                                    : "text-zinc-400",
+                              )}
+                            >
+                              {job.status}
+                            </span>
+                            <span className="font-mono">{formatBytes(job.transferred_bytes)}</span>
+                            <span>{formatRelativeTime(job.finished_at ?? job.created_at)}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2.5 pl-3.5 text-[11px] text-zinc-500 tabular-nums">
-                        <span className="font-mono">{formatBytes(job.transferred_bytes)}</span>
-                        <span>{formatRelativeTime(job.finished_at ?? job.created_at)}</span>
-                      </div>
-                    </div>
 
-                    {(job.status === "failed" || job.status === "canceled") && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-xs"
-                        disabled={busyId === job.id}
-                        onClick={() => void runAction(job.id, api.retryJob)}
-                        title="Retry job"
-                      >
-                        <RotateCcw className="size-3.5" strokeWidth={1.75} />
-                      </Button>
-                    )}
-                  </div>
-                ))}
+                      {(job.status === "failed" || job.status === "canceled") && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          disabled={busyId === job.id}
+                          onClick={() => void runAction(job.id, api.retryJob)}
+                          title="Retry job"
+                        >
+                          <RotateCcw className="size-3.5" strokeWidth={1.75} />
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

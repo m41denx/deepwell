@@ -133,6 +133,7 @@ func (h *Handler) buildRouter() chi.Router {
 			r.Post("/repos", h.handleCreateRepo)
 			r.Get("/repos/{id}", h.handleGetRepo)
 			r.Patch("/repos/{id}", h.handlePatchRepo)
+			r.Put("/repos/{id}/labels", h.handleSetRepoLabels)
 			r.Delete("/repos/{id}", h.handleDeleteRepo)
 			r.Post("/repos/{id}/sync", h.handleSyncRepo)
 			r.Post("/repos/{id}/approve-advance", h.handleApproveAdvance)
@@ -140,7 +141,13 @@ func (h *Handler) buildRouter() chi.Router {
 			r.Delete("/repos/{id}/snapshots/{snapshot_id}", h.handleDeleteSnapshot)
 			r.Post("/repos/{id}/files/pull", h.handlePullFile)
 
+			r.Get("/labels", h.handleListLabels)
+			r.Post("/labels", h.handleCreateLabel)
+			r.Patch("/labels/{id}", h.handleUpdateLabel)
+			r.Delete("/labels/{id}", h.handleDeleteLabel)
+
 			r.Get("/jobs", h.handleListJobs)
+			r.Delete("/jobs/recent", h.handleClearRecentJobs)
 			r.Post("/jobs/{id}/pause", h.handlePauseJob)
 			r.Post("/jobs/{id}/resume", h.handleResumeJob)
 			r.Post("/jobs/{id}/cancel", h.handleCancelJob)
@@ -331,7 +338,12 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	recentActivity := make([]db.ActivityLog, 0)
 	if err := h.db.WithContext(ctx).
-		Where("event_type NOT LIKE ? AND event_type != ?", "auth.%", "settings.updated").
+		Where("event_type NOT LIKE ? AND event_type NOT IN ?", "auth.%", []string{
+			"settings.updated",
+			"mirror.sync_started",
+			"mirror.job_paused",
+			"mirror.job_resumed",
+		}).
 		Order("created_at DESC, id DESC").
 		Limit(30).
 		Find(&recentActivity).Error; err != nil {
@@ -450,7 +462,7 @@ func (h *Handler) handleListRepos(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	q := r.URL.Query()
 
-	query := h.db.WithContext(ctx).Model(&db.Repository{})
+	query := h.db.WithContext(ctx).Preload("Labels").Model(&db.Repository{})
 	if kind := strings.TrimSpace(q.Get("kind")); kind != "" {
 		if parsed, err := upstream.ParseRepoKind(kind); err == nil {
 			query = query.Where("kind = ?", string(parsed))
@@ -464,12 +476,22 @@ func (h *Handler) handleListRepos(w http.ResponseWriter, r *http.Request) {
 	if origin := strings.TrimSpace(q.Get("origin")); origin != "" {
 		query = query.Where("origin = ?", origin)
 	}
+	if labelFilter := strings.TrimSpace(q.Get("label")); labelFilter != "" {
+		if lid, err := strconv.ParseUint(labelFilter, 10, 64); err == nil && lid > 0 {
+			query = query.Joins("JOIN repository_labels rl ON rl.repository_id = repositories.id").
+				Where("rl.label_id = ?", uint(lid))
+		} else {
+			query = query.Joins("JOIN repository_labels rl ON rl.repository_id = repositories.id").
+				Joins("JOIN labels lbl ON lbl.id = rl.label_id").
+				Where("LOWER(lbl.name) = ?", strings.ToLower(labelFilter))
+		}
+	}
 	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
 		query = query.Where("LOWER(repo_id) LIKE ?", "%"+search+"%")
 	}
 
 	items := make([]db.Repository, 0)
-	if err := query.Order("updated_at DESC, id DESC").Find(&items).Error; err != nil {
+	if err := query.Order("repositories.updated_at DESC, repositories.id DESC").Find(&items).Error; err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to list repositories", "")
 		return
 	}
@@ -513,7 +535,7 @@ func (h *Handler) handleGetRepo(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 
 	var repo db.Repository
-	if err := h.db.WithContext(ctx).First(&repo, id).Error; err != nil {
+	if err := h.db.WithContext(ctx).Preload("Labels").First(&repo, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			writeError(w, http.StatusNotFound, "repository not found", "")
 			return
@@ -855,6 +877,184 @@ func (h *Handler) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) handleClearRecentJobs(w http.ResponseWriter, r *http.Request) {
+	deleted, err := h.mirror.ClearRecentJobs(r.Context())
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted": deleted,
+	})
+}
+
+// --- Labels ---
+
+var allowedLabelColors = map[string]bool{
+	"zinc": true, "blue": true, "green": true, "amber": true,
+	"red": true, "purple": true, "cyan": true, "pink": true,
+}
+
+func normalizeLabelColor(c string) string {
+	c = strings.ToLower(strings.TrimSpace(c))
+	if allowedLabelColors[c] {
+		return c
+	}
+	return "zinc"
+}
+
+func (h *Handler) handleListLabels(w http.ResponseWriter, r *http.Request) {
+	labels := make([]db.Label, 0)
+	if err := h.db.WithContext(r.Context()).Order("name ASC").Find(&labels).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to list labels", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": labels,
+	})
+}
+
+func (h *Handler) handleCreateLabel(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name        string `json:"name"`
+		Color       string `json:"color"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || len(name) > 48 {
+		writeError(w, http.StatusBadRequest, "label name must be between 1 and 48 characters", "")
+		return
+	}
+	label := db.Label{
+		Name:        name,
+		Color:       normalizeLabelColor(req.Color),
+		Description: strings.TrimSpace(req.Description),
+	}
+	if err := h.db.WithContext(r.Context()).Create(&label).Error; err != nil {
+		writeError(w, http.StatusConflict, "label already exists or could not be created", "")
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"label": label})
+}
+
+func (h *Handler) handleUpdateLabel(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var label db.Label
+	if err := h.db.WithContext(r.Context()).First(&label, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "label not found", "")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load label", "")
+		return
+	}
+	var req struct {
+		Name        *string `json:"name"`
+		Color       *string `json:"color"`
+		Description *string `json:"description"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "")
+		return
+	}
+	if req.Name != nil {
+		name := strings.TrimSpace(*req.Name)
+		if name == "" || len(name) > 48 {
+			writeError(w, http.StatusBadRequest, "label name must be between 1 and 48 characters", "")
+			return
+		}
+		label.Name = name
+	}
+	if req.Color != nil {
+		label.Color = normalizeLabelColor(*req.Color)
+	}
+	if req.Description != nil {
+		label.Description = strings.TrimSpace(*req.Description)
+	}
+	if err := h.db.WithContext(r.Context()).Save(&label).Error; err != nil {
+		writeError(w, http.StatusConflict, "failed to update label", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"label": label})
+}
+
+func (h *Handler) handleDeleteLabel(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	if err := h.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("DELETE FROM repository_labels WHERE label_id = ?", id).Error; err != nil {
+			return err
+		}
+		res := tx.Delete(&db.Label{}, id)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return nil
+	}); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "label not found", "")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to delete label", "")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) handleSetRepoLabels(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+	var req struct {
+		LabelIDs []uint `json:"label_ids"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "")
+		return
+	}
+	ctx := r.Context()
+	var repo db.Repository
+	if err := h.db.WithContext(ctx).First(&repo, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			writeError(w, http.StatusNotFound, "repository not found", "")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "failed to load repository", "")
+		return
+	}
+
+	labels := make([]db.Label, 0)
+	if len(req.LabelIDs) > 0 {
+		if err := h.db.WithContext(ctx).Where("id IN ?", req.LabelIDs).Find(&labels).Error; err != nil {
+			writeError(w, http.StatusInternalServerError, "failed to load labels", "")
+			return
+		}
+	}
+	if err := h.db.WithContext(ctx).Model(&repo).Association("Labels").Replace(labels); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to update repository labels", "")
+		return
+	}
+	if err := h.db.WithContext(ctx).Preload("Labels").First(&repo, id).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to reload repository", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"repo": repo})
+}
+
 func (h *Handler) handlePauseJob(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
@@ -935,11 +1135,16 @@ func (h *Handler) handleListActivity(w http.ResponseWriter, r *http.Request) {
 		limit = maxJobsLimit
 	}
 
-	// Exclude interactive HTTP/auth actions (logins, setup, token ops, settings saves)
-	// so the Activity Log focuses strictly on mirroring, scanning, pulling, proxying,
-	// scheduling, and storage operations.
+	// Exclude interactive HTTP/auth actions and noisy job pause/resume/start toggles
+	// so the Activity Log focuses strictly on meaningful mirroring, scanning, pulling,
+	// proxying, scheduling, and storage operations.
 	query := h.db.WithContext(ctx).Model(&db.ActivityLog{}).
-		Where("event_type NOT LIKE ? AND event_type != ?", "auth.%", "settings.updated")
+		Where("event_type NOT LIKE ? AND event_type NOT IN ?", "auth.%", []string{
+			"settings.updated",
+			"mirror.sync_started",
+			"mirror.job_paused",
+			"mirror.job_resumed",
+		})
 
 	if cat := strings.ToLower(strings.TrimSpace(q.Get("category"))); cat != "" && cat != "all" {
 		switch cat {
@@ -1044,7 +1249,11 @@ type settingsResponse struct {
 	AllowAnonymousHFRead            bool     `json:"allow_anonymous_hf_read"`
 	AllowAnonymousPullThrough       bool     `json:"allow_anonymous_pull_through"`
 	DefaultSyncSchedule             string   `json:"default_sync_schedule"`
+	GlobalSyncPolicy                string   `json:"global_sync_policy"`
 	MaxConcurrentDownloads          int      `json:"max_concurrent_downloads"`
+	MaxConcurrentJobs               int      `json:"max_concurrent_jobs"`
+	MaxParallelThreads              int      `json:"max_parallel_threads"`
+	DownloadSpeedLimitMBPS          float64  `json:"download_speed_limit_mbps"`
 	StorageType                     string   `json:"storage_type"`
 	StorageHealthy                  bool     `json:"storage_healthy"`
 	PublicURL                       string   `json:"public_url"`
@@ -1072,7 +1281,11 @@ func (h *Handler) buildSettingsResponse(ctx context.Context, r *http.Request, s 
 		AllowAnonymousHFRead:            s.AllowAnonymousHFRead,
 		AllowAnonymousPullThrough:       s.AllowAnonymousPullThrough,
 		DefaultSyncSchedule:             s.DefaultSyncSchedule,
+		GlobalSyncPolicy:                s.GlobalSyncPolicy,
 		MaxConcurrentDownloads:          s.MaxConcurrentDownloads,
+		MaxConcurrentJobs:               s.MaxConcurrentJobs,
+		MaxParallelThreads:              s.MaxParallelThreads,
+		DownloadSpeedLimitMBPS:          s.DownloadSpeedLimitMBPS,
 		StorageType:                     h.storageType(),
 		StorageHealthy:                  storageHealthy,
 		PublicURL:                       h.resolvePublicURL(r),
@@ -1114,6 +1327,9 @@ func (h *Handler) handlePatchSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.mirror != nil {
+		h.mirror.ApplyRuntimeSettings(updated)
+	}
 	if h.scheduler != nil {
 		_ = h.scheduler.Reload(ctx)
 	}

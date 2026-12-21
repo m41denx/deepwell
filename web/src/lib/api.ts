@@ -4,6 +4,9 @@ export type FileCategory =
   | "gguf_weight"
   | "gguf_engram"
   | "mmproj"
+  | "strata"
+  | "basalt"
+  | "dspark"
   | "vision"
   | "audio"
   | "safetensors"
@@ -27,6 +30,28 @@ export type FileState = "remote" | "downloading" | "present" | "failed";
 
 export type JobTrigger = "manual" | "schedule" | "pull_through" | "dry_run";
 export type JobStatus = "queued" | "running" | "paused" | "completed" | "failed" | "canceled";
+export type JobPhase =
+  | "queued"
+  | "resolving"
+  | "downloading"
+  | "verifying"
+  | "storing"
+  | "finalizing"
+  | "paused"
+  | "completed"
+  | "failed"
+  | "canceled"
+  | "";
+
+export type GlobalSyncPolicy = "per_repo" | "manual_only";
+
+export interface Label {
+  id: number;
+  name: string;
+  color: string;
+  description: string;
+  created_at?: string;
+}
 
 export interface User {
   id: number;
@@ -91,6 +116,7 @@ export interface Repository {
   total_selected_bytes: number;
   stored_bytes: number;
   last_synced_at: string | null;
+  labels?: Label[];
   created_at: string;
   updated_at: string;
 }
@@ -138,6 +164,7 @@ export interface SyncJob {
   repository?: Repository;
   trigger: JobTrigger;
   status: JobStatus;
+  phase?: JobPhase;
   total_files: number;
   completed_files: number;
   total_bytes: number;
@@ -164,6 +191,7 @@ export interface ProgressEvent {
   job_id: number;
   repository_id: number;
   repo_id: string;
+  phase?: JobPhase;
   file: string;
   bytes_done: number;
   bytes_total: number;
@@ -381,7 +409,11 @@ export interface SettingsResponse {
   allow_anonymous_hf_read: boolean;
   allow_anonymous_pull_through: boolean;
   default_sync_schedule: string;
+  global_sync_policy: GlobalSyncPolicy;
   max_concurrent_downloads: number;
+  max_concurrent_jobs: number;
+  max_parallel_threads: number;
+  download_speed_limit_mbps: number;
   storage_type: string;
   storage_healthy: boolean;
   public_url: string;
@@ -399,7 +431,11 @@ export interface SettingsPatchRequest {
   allow_anonymous_hf_read?: boolean;
   allow_anonymous_pull_through?: boolean;
   default_sync_schedule?: string;
+  global_sync_policy?: GlobalSyncPolicy;
   max_concurrent_downloads?: number;
+  max_concurrent_jobs?: number;
+  max_parallel_threads?: number;
+  download_speed_limit_mbps?: number;
 }
 
 export interface TestUpstreamResponse {
@@ -559,6 +595,7 @@ export const api = {
     kind?: string;
     status?: string;
     origin?: string;
+    label?: string;
     q?: string;
   } = {}): Promise<{ items: Repository[] }> {
     return request<{ items: Repository[] }>(`/api/v1/repos${buildQuery(params)}`);
@@ -633,9 +670,49 @@ export const api = {
     );
   },
 
+  setRepoLabels(id: number | string, labelIds: number[]): Promise<{ repo: Repository }> {
+    return request<{ repo: Repository }>(
+      `/api/v1/repos/${encodeURIComponent(String(id))}/labels`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ label_ids: labelIds }),
+      },
+    );
+  },
+
+  // Labels
+  listLabels(): Promise<{ items: Label[] }> {
+    return request<{ items: Label[] }>("/api/v1/labels");
+  },
+
+  createLabel(payload: { name: string; color: string; description?: string }): Promise<{ label: Label }> {
+    return request<{ label: Label }>("/api/v1/labels", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateLabel(
+    id: number,
+    payload: { name?: string; color?: string; description?: string },
+  ): Promise<{ label: Label }> {
+    return request<{ label: Label }>(`/api/v1/labels/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteLabel(id: number): Promise<void> {
+    return request<void>(`/api/v1/labels/${id}`, { method: "DELETE" });
+  },
+
   // Jobs
   listJobs(limit = 50): Promise<{ items: SyncJob[] }> {
     return request<{ items: SyncJob[] }>(`/api/v1/jobs${buildQuery({ limit })}`);
+  },
+
+  clearRecentJobs(): Promise<{ deleted: number }> {
+    return request<{ deleted: number }>("/api/v1/jobs/recent", { method: "DELETE" });
   },
 
   pauseJob(id: number): Promise<{ job: SyncJob }> {

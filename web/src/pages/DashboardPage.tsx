@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Compass,
-  Database,
   Pause,
   Play,
   RefreshCw,
@@ -20,13 +19,14 @@ import {
 } from "@/lib/api";
 import {
   formatBytes,
-  formatETA,
   formatRelativeTime,
-  formatSpeed,
   inspectRouteFor,
   parseHFInput,
 } from "@/lib/format";
+import { describeJobStage, describeJobSubtitle } from "@/lib/jobPhase";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useSSE } from "@/lib/sse";
+import { ModelIcon } from "@/components/ModelIcon";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StorageBreakdownCard } from "@/components/StorageBreakdownCard";
@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export function DashboardPage() {
+  useDocumentTitle("Overview");
   const [, setLocation] = useLocation();
   const { progressByJob, jobUpdates, recentEvents, lastJobEventAt } = useSSE();
 
@@ -123,7 +124,7 @@ export function DashboardPage() {
   const parsedQuick = parseHFInput(quickInput);
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-8">
       {/* Page Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
@@ -230,7 +231,8 @@ export function DashboardPage() {
                   const bytesTotal = prog ? prog.bytes_total : job.total_bytes;
                   const pct =
                     bytesTotal > 0 ? Math.min(100, Math.round((bytesDone / bytesTotal) * 100)) : 0;
-                  const currentFile = prog?.file || job.current_file || "Preparing transfer...";
+                  const subtitle = describeJobSubtitle(job, prog);
+                  const stage = describeJobStage(job, prog, pct);
                   const repoLabel =
                     prog?.repo_id || job.repository?.repo_id || `Repo #${job.repository_id}`;
                   const completedFiles = prog ? prog.completed_files : job.completed_files;
@@ -239,18 +241,26 @@ export function DashboardPage() {
                   return (
                     <div key={job.id} className="glass rounded-xl p-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <Link
-                              href={`/library/${job.repository_id}`}
-                              className="hover:underline"
-                            >
-                              <RepoName repoId={repoLabel} />
-                            </Link>
-                            <StatusBadge status={job.status} />
-                            <Badge variant="outline">{job.trigger}</Badge>
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <ModelIcon
+                            repoId={repoLabel}
+                            kind={job.repository?.kind}
+                            size="md"
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <Link
+                                href={`/library/${job.repository_id}`}
+                                className="hover:underline"
+                              >
+                                <RepoName repoId={repoLabel} />
+                              </Link>
+                              <StatusBadge status={job.status} />
+                              <Badge variant="outline">{job.trigger}</Badge>
+                            </div>
+                            <p className="truncate font-mono text-xs text-zinc-400">{subtitle}</p>
                           </div>
-                          <p className="truncate font-mono text-xs text-zinc-400">{currentFile}</p>
                         </div>
                         <div className="flex items-center gap-1.5">
                           {job.status === "paused" ? (
@@ -291,7 +301,13 @@ export function DashboardPage() {
 
                       <div className="mt-3.5 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
                         <div
-                          className="h-full rounded-full bg-[#5b9cf3] transition-[width] duration-200"
+                          className={`h-full rounded-full transition-[width] duration-200 ${
+                            job.status === "paused"
+                              ? "bg-[#eab308]"
+                              : job.status === "queued"
+                                ? "bg-zinc-500"
+                                : "bg-[#5b9cf3]"
+                          }`}
                           style={{ width: `${pct}%` }}
                         />
                       </div>
@@ -307,11 +323,7 @@ export function DashboardPage() {
                             </span>
                           )}
                         </span>
-                        <span className="font-mono text-[11px] text-zinc-400">
-                          {prog && prog.speed_bps > 0
-                            ? `${formatSpeed(prog.speed_bps)}  ETA ${formatETA(prog.eta_seconds)}`
-                            : job.status}
-                        </span>
+                        <span className="font-mono text-[11px] text-zinc-400">{stage}</span>
                       </div>
                     </div>
                   );
@@ -390,9 +402,7 @@ export function DashboardPage() {
                     className="group flex flex-wrap items-center justify-between gap-3 py-3 transition-colors hover:bg-white/[0.02] -mx-2 px-2 rounded-lg"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      {repo.kind === "dataset" && (
-                        <Database className="size-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
-                      )}
+                      <ModelIcon repoId={repo.repo_id} kind={repo.kind} size="md" />
                       <RepoName repoId={repo.repo_id} />
                     </div>
                     <div className="flex shrink-0 items-center gap-5 text-xs">

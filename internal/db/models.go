@@ -41,6 +41,20 @@ const (
 	JobStatusFailed    = "failed"
 	JobStatusCanceled  = "canceled"
 
+	JobPhaseQueued      = "queued"
+	JobPhaseResolving   = "resolving"
+	JobPhaseDownloading = "downloading"
+	JobPhaseVerifying   = "verifying"
+	JobPhaseStoring     = "storing"
+	JobPhaseFinalizing  = "finalizing"
+	JobPhasePaused      = "paused"
+	JobPhaseCompleted   = "completed"
+	JobPhaseFailed      = "failed"
+	JobPhaseCanceled    = "canceled"
+
+	SyncPolicyPerRepo    = "per_repo"
+	SyncPolicyManualOnly = "manual_only"
+
 	ActivityLevelInfo  = "info"
 	ActivityLevelWarn  = "warn"
 	ActivityLevelError = "error"
@@ -96,8 +110,18 @@ type Repository struct {
 	TotalSelectedBytes         int64      `gorm:"not null;default:0" json:"total_selected_bytes"`
 	StoredBytes                int64      `gorm:"not null;default:0" json:"stored_bytes"`
 	LastSyncedAt               *time.Time `json:"last_synced_at"`
+	Labels                     []Label    `gorm:"many2many:repository_labels;constraint:OnDelete:CASCADE" json:"labels,omitempty"`
 	CreatedAt                  time.Time  `json:"created_at"`
 	UpdatedAt                  time.Time  `json:"updated_at"`
+}
+
+// Label is a user-defined tag (e.g. "edge", "cyber", "uncensored") assignable to repositories.
+type Label struct {
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Name        string    `gorm:"uniqueIndex;size:64;not null" json:"name"`
+	Color       string    `gorm:"size:32;not null;default:zinc" json:"color"`
+	Description string    `gorm:"size:255" json:"description"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // RepoRef maps a branch, tag, or ref name (e.g., main, refs/convert/parquet)
@@ -162,6 +186,7 @@ type SyncJob struct {
 	Repository       *Repository `gorm:"foreignKey:RepositoryID;constraint:OnDelete:CASCADE" json:"repository,omitempty"`
 	Trigger          string      `gorm:"size:32;not null" json:"trigger"`
 	Status           string      `gorm:"size:32;index;not null;default:queued" json:"status"`
+	Phase            string      `gorm:"size:32;not null;default:queued" json:"phase"`
 	TotalFiles       int         `gorm:"not null;default:0" json:"total_files"`
 	CompletedFiles   int         `gorm:"not null;default:0" json:"completed_files"`
 	TotalBytes       int64       `gorm:"not null;default:0" json:"total_bytes"`
@@ -191,6 +216,7 @@ func AllModels() []any {
 		&User{},
 		&APIToken{},
 		&Setting{},
+		&Label{},
 		&Repository{},
 		&RepoRef{},
 		&Snapshot{},

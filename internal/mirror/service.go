@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -124,6 +125,7 @@ type ProgressEvent struct {
 	JobID          uint    `json:"job_id"`
 	RepositoryID   uint    `json:"repository_id"`
 	RepoID         string  `json:"repo_id"`
+	Phase          string  `json:"phase"`
 	File           string  `json:"file"`
 	BytesDone      int64   `json:"bytes_done"`
 	BytesTotal     int64   `json:"bytes_total"`
@@ -162,6 +164,10 @@ type Service struct {
 	pausedJobs map[uint]bool // jobID -> true when canceled specifically for pause
 	wg         sync.WaitGroup
 	gcMu       sync.Mutex
+
+	jobSem    *DynamicSemaphore
+	threadSem *DynamicSemaphore
+	limiter   *BandwidthLimiter
 }
 
 // NewService constructs a mirror Service.
@@ -180,7 +186,7 @@ func NewService(
 	if hub == nil {
 		hub = events.NewHub()
 	}
-	return &Service{
+	svc := &Service{
 		db:         database,
 		vault:      vault,
 		store:      blobStore,
@@ -191,6 +197,46 @@ func NewService(
 		activeJobs: make(map[uint]context.CancelFunc),
 		activeRepo: make(map[uint]uint),
 		pausedJobs: make(map[uint]bool),
+		jobSem:     NewDynamicSemaphore(db.DefaultMaxConcurrentJobs),
+		threadSem:  NewDynamicSemaphore(db.DefaultMaxParallelThreads),
+		limiter:    NewBandwidthLimiter(0),
+	}
+	if database != nil {
+		if settings, err := database.GetRuntimeSettings(context.Background(), vault); err == nil {
+			svc.ApplyRuntimeSettings(settings)
+		}
+	}
+	return svc
+}
+
+// ApplyRuntimeSettings updates live concurrency semaphores and bandwidth limits.
+func (s *Service) ApplyRuntimeSettings(settings *db.RuntimeSettings) {
+	if settings == nil {
+		return
+	}
+	if settings.MaxConcurrentJobs >= 1 {
+		s.jobSem.SetLimit(settings.MaxConcurrentJobs)
+	}
+	threads := settings.MaxParallelThreads
+	if threads < 1 {
+		threads = settings.MaxConcurrentDownloads
+	}
+	if threads >= 1 {
+		s.threadSem.SetLimit(threads)
+	}
+	var bps int64
+	if settings.DownloadSpeedLimitMBPS > 0 {
+		bps = int64(settings.DownloadSpeedLimitMBPS * 1024 * 1024)
+	}
+	s.limiter.SetBytesPerSec(bps)
+}
+
+func (s *Service) refreshConcurrencySettings(ctx context.Context) {
+	if s.db == nil {
+		return
+	}
+	if settings, err := s.db.GetRuntimeSettings(ctx, s.vault); err == nil {
+		s.ApplyRuntimeSettings(settings)
 	}
 }
 
@@ -612,6 +658,7 @@ func (s *Service) StartSync(ctx context.Context, repoID uint, trigger string) (*
 		RepositoryID: repo.ID,
 		Trigger:      trigger,
 		Status:       db.JobStatusQueued,
+		Phase:        db.JobPhaseQueued,
 	}
 	if err := s.db.WithContext(ctx).Create(&job).Error; err != nil {
 		s.mu.Unlock()
@@ -624,13 +671,9 @@ func (s *Service) StartSync(ctx context.Context, repoID uint, trigger string) (*
 	s.wg.Add(1)
 	s.mu.Unlock()
 
+	job.Repository = &repo
 	s.publishJob(job)
-	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.sync_started", repo.RepoID,
-		fmt.Sprintf("Started %s sync for %s", trigger, repo.RepoID), map[string]any{
-			"repository_id": repo.ID,
-			"job_id":        job.ID,
-			"trigger":       trigger,
-		})
+	slog.Info("mirror sync job queued", "job_id", job.ID, "repo", repo.RepoID, "trigger", trigger)
 
 	go s.runSyncJob(jobCtx, job.ID, repo.ID)
 
@@ -1123,6 +1166,7 @@ func (s *Service) PullSingleFile(ctx context.Context, repoID uint, filePath stri
 		RepositoryID: repo.ID,
 		Trigger:      db.JobTriggerManual,
 		Status:       db.JobStatusQueued,
+		Phase:        db.JobPhaseQueued,
 		TotalFiles:   1,
 		TotalBytes:   entry.Size,
 		CurrentFile:  entry.Path,
@@ -1138,11 +1182,25 @@ func (s *Service) PullSingleFile(ctx context.Context, repoID uint, filePath stri
 	s.wg.Add(1)
 	s.mu.Unlock()
 
+	job.Repository = &repo
 	s.publishJob(job)
+	slog.Info("single-file pull job queued", "job_id", job.ID, "repo", repo.RepoID, "file", entry.Path)
 
 	go s.runSingleFileJob(jobCtx, job.ID, repo.ID, activeSnap.ID, entry.ID)
 
 	return &job, nil
+}
+
+// ClearRecentJobs removes completed, failed, and canceled sync jobs from history.
+func (s *Service) ClearRecentJobs(ctx context.Context) (int64, error) {
+	res := s.db.WithContext(ctx).
+		Where("status IN ?", []string{db.JobStatusCompleted, db.JobStatusFailed, db.JobStatusCanceled}).
+		Delete(&db.SyncJob{})
+	if res.Error != nil {
+		return 0, fmt.Errorf("clear recent jobs: %w", res.Error)
+	}
+	slog.Info("cleared recent sync jobs", "deleted", res.RowsAffected)
+	return res.RowsAffected, nil
 }
 
 // PauseJob pauses a queued or running synchronization job while preserving
@@ -1173,9 +1231,13 @@ func (s *Service) PauseJob(ctx context.Context, jobID uint) (*db.SyncJob, error)
 	}
 
 	job.Status = db.JobStatusPaused
+	job.Phase = db.JobPhasePaused
 	if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).
 		Where("id = ? AND status IN ?", job.ID, []string{db.JobStatusQueued, db.JobStatusRunning}).
-		Update("status", db.JobStatusPaused).Error; err != nil {
+		Updates(map[string]any{
+			"status": db.JobStatusPaused,
+			"phase":  db.JobPhasePaused,
+		}).Error; err != nil {
 		return nil, fmt.Errorf("mark job paused: %w", err)
 	}
 	s.publishJob(job)
@@ -1184,11 +1246,7 @@ func (s *Service) PauseJob(ctx context.Context, jobID uint) (*db.SyncJob, error)
 	if job.Repository != nil {
 		repoName = job.Repository.RepoID
 	}
-	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_paused", repoName,
-		fmt.Sprintf("Paused sync job #%d", job.ID), map[string]any{
-			"job_id":        job.ID,
-			"repository_id": job.RepositoryID,
-		})
+	slog.Info("sync job paused", "job_id", job.ID, "repo", repoName)
 
 	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
 		return nil, fmt.Errorf("reload sync job: %w", err)
@@ -1226,10 +1284,12 @@ func (s *Service) ResumeJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 	delete(s.pausedJobs, job.ID)
 
 	job.Status = db.JobStatusQueued
+	job.Phase = db.JobPhaseQueued
 	job.ErrorMessage = ""
 	job.FinishedAt = nil
 	if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).Where("id = ?", job.ID).Updates(map[string]any{
 		"status":        db.JobStatusQueued,
+		"phase":         db.JobPhaseQueued,
 		"error_message": "",
 		"finished_at":   nil,
 	}).Error; err != nil {
@@ -1245,11 +1305,7 @@ func (s *Service) ResumeJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 
 	job.Repository = &repo
 	s.publishJob(job)
-	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_resumed", repo.RepoID,
-		fmt.Sprintf("Resumed sync job #%d for %s", job.ID, repo.RepoID), map[string]any{
-			"job_id":        job.ID,
-			"repository_id": repo.ID,
-		})
+	slog.Info("sync job resumed", "job_id", job.ID, "repo", repo.RepoID)
 
 	go s.runSyncJob(jobCtx, job.ID, repo.ID)
 
@@ -1278,11 +1334,13 @@ func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 	if job.Status == db.JobStatusQueued || job.Status == db.JobStatusRunning || job.Status == db.JobStatusPaused {
 		now := time.Now().UTC()
 		job.Status = db.JobStatusCanceled
+		job.Phase = db.JobPhaseCanceled
 		job.FinishedAt = &now
 		if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).
 			Where("id = ? AND status IN ?", job.ID, []string{db.JobStatusQueued, db.JobStatusRunning, db.JobStatusPaused}).
 			Updates(map[string]any{
 				"status":      db.JobStatusCanceled,
+				"phase":       db.JobPhaseCanceled,
 				"finished_at": now,
 			}).Error; err != nil {
 			return nil, fmt.Errorf("mark job canceled: %w", err)
@@ -1293,6 +1351,7 @@ func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 		if job.Repository != nil {
 			repoName = job.Repository.RepoID
 		}
+		slog.Info("sync job canceled", "job_id", job.ID, "repo", repoName)
 		s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_canceled", repoName,
 			fmt.Sprintf("Canceled sync job #%d", job.ID), map[string]any{
 				"job_id":        job.ID,
@@ -1442,7 +1501,6 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 	defer s.unregisterJob(jobID, repoID)
 
 	bgCtx := context.Background()
-	now := time.Now().UTC()
 
 	var job db.SyncJob
 	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
@@ -1453,16 +1511,37 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 		return
 	}
 
+	// Refresh concurrency & speed limits from DB and wait for a model-job slot.
+	s.refreshConcurrencySettings(bgCtx)
+	if err := s.jobSem.Acquire(jobCtx); err != nil {
+		s.finalizeJobCanceled(bgCtx, &job, repoID)
+		return
+	}
+	defer s.jobSem.Release()
+
+	// Re-check status after waiting in the queue.
+	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
+		return
+	}
+	if job.Status == db.JobStatusCanceled || job.Status == db.JobStatusPaused || jobCtx.Err() != nil {
+		s.finalizeJobCanceled(bgCtx, &job, repoID)
+		return
+	}
+
+	now := time.Now().UTC()
 	job.Status = db.JobStatusRunning
+	job.Phase = db.JobPhaseResolving
 	job.StartedAt = &now
 	_ = s.db.WithContext(bgCtx).Save(&job).Error
-	s.publishJob(job)
 
 	var repo db.Repository
 	if err := s.db.WithContext(bgCtx).First(&repo, repoID).Error; err != nil {
 		s.finalizeJobFailed(bgCtx, &job, nil, fmt.Errorf("load repository: %w", err))
 		return
 	}
+	job.Repository = &repo
+	s.publishJob(job)
+	slog.Info("mirror sync job started", "job_id", job.ID, "repo", repo.RepoID, "max_jobs", s.jobSem.Limit(), "max_threads", s.threadSem.Limit())
 
 	_ = s.db.WithContext(bgCtx).Model(&db.Repository{}).Where("id = ?", repo.ID).Updates(map[string]any{
 		"status":     db.RepoStatusSyncing,
@@ -1651,10 +1730,11 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 		return
 	}
 
-	// 5. Download missing selected files using resumable worker pool.
-	maxWorkers := db.DefaultMaxConcurrentDownloads
-	if settings, err := s.db.GetRuntimeSettings(bgCtx, s.vault); err == nil && settings.MaxConcurrentDownloads > 0 {
-		maxWorkers = settings.MaxConcurrentDownloads
+	// 5. Download missing selected files respecting global max_parallel_threads.
+	s.refreshConcurrencySettings(bgCtx)
+	maxWorkers := s.threadSem.Limit()
+	if maxWorkers < 1 {
+		maxWorkers = 1
 	}
 	if maxWorkers > len(toDownload) {
 		maxWorkers = len(toDownload)
@@ -1672,6 +1752,7 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 
 	job.TotalFiles = len(toDownload)
 	job.TotalBytes = totalBytes
+	job.Phase = db.JobPhaseDownloading
 	_ = s.db.WithContext(bgCtx).Save(&job).Error
 	s.publishJob(job)
 
@@ -1735,7 +1816,6 @@ func (s *Service) runSingleFileJob(jobCtx context.Context, jobID, repoID, snapsh
 	defer s.unregisterJob(jobID, repoID)
 
 	bgCtx := context.Background()
-	now := time.Now().UTC()
 
 	var job db.SyncJob
 	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
@@ -1746,7 +1826,24 @@ func (s *Service) runSingleFileJob(jobCtx context.Context, jobID, repoID, snapsh
 		return
 	}
 
+	s.refreshConcurrencySettings(bgCtx)
+	if err := s.jobSem.Acquire(jobCtx); err != nil {
+		s.finalizeJobCanceled(bgCtx, &job, repoID)
+		return
+	}
+	defer s.jobSem.Release()
+
+	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
+		return
+	}
+	if job.Status == db.JobStatusCanceled || job.Status == db.JobStatusPaused || jobCtx.Err() != nil {
+		s.finalizeJobCanceled(bgCtx, &job, repoID)
+		return
+	}
+
+	now := time.Now().UTC()
 	job.Status = db.JobStatusRunning
+	job.Phase = db.JobPhaseDownloading
 	job.StartedAt = &now
 	_ = s.db.WithContext(bgCtx).Save(&job).Error
 	s.publishJob(job)
@@ -1888,14 +1985,18 @@ func (s *Service) runDownloadPool(
 		progMu       sync.Mutex
 		lastEmit     time.Time
 		currentFile  string
+		currentPhase = db.JobPhaseDownloading
 		totalBytes   = job.TotalBytes
 		totalFiles   = len(entries)
 	)
 
-	emitProgress := func(file string, force bool) {
+	emitProgress := func(file string, phase string, force bool) {
 		progMu.Lock()
 		if file != "" {
 			currentFile = file
+		}
+		if phase != "" {
+			currentPhase = phase
 		}
 		now := time.Now()
 		if !force && now.Sub(lastEmit) < progressEmitInterval {
@@ -1904,13 +2005,14 @@ func (s *Service) runDownloadPool(
 		}
 		lastEmit = now
 		curFile := currentFile
+		curPhase := currentPhase
 		progMu.Unlock()
 
 		doneBytes := transferred.Load()
 		doneFiles := int(completed.Load())
 		elapsed := time.Since(startTime).Seconds()
 		var speedBPS float64
-		if elapsed > 0 && doneBytes > 0 {
+		if elapsed > 0 && doneBytes > 0 && curPhase == db.JobPhaseDownloading {
 			speedBPS = float64(doneBytes) / elapsed
 		}
 		var eta int64
@@ -1920,6 +2022,7 @@ func (s *Service) runDownloadPool(
 
 		// Persist live progress to DB for polling clients.
 		_ = s.db.WithContext(context.Background()).Model(&db.SyncJob{}).Where("id = ?", job.ID).Updates(map[string]any{
+			"phase":             curPhase,
 			"completed_files":   doneFiles,
 			"transferred_bytes": doneBytes,
 			"current_file":      curFile,
@@ -1931,6 +2034,7 @@ func (s *Service) runDownloadPool(
 				JobID:          job.ID,
 				RepositoryID:   repo.ID,
 				RepoID:         repo.RepoID,
+				Phase:          curPhase,
 				File:           curFile,
 				BytesDone:      doneBytes,
 				BytesTotal:     totalBytes,
@@ -1952,22 +2056,31 @@ func (s *Service) runDownloadPool(
 					return
 				}
 
+				if err := s.threadSem.Acquire(poolCtx); err != nil {
+					return
+				}
+
 				_ = s.db.WithContext(context.Background()).Model(&db.FileEntry{}).
 					Where("id = ?", entry.ID).
 					Update("state", db.FileStateDownloading).Error
 
-				emitProgress(entry.Path, false)
+				slog.Info("downloading file", "job_id", job.ID, "repo", repo.RepoID, "file", entry.Path, "size", entry.Size)
+				emitProgress(entry.Path, db.JobPhaseDownloading, true)
 
 				var fileBytesAccounted int64
 				onDelta := func(delta int64) {
 					if delta != 0 {
 						fileBytesAccounted += delta
 						transferred.Add(delta)
-						emitProgress(entry.Path, false)
+						emitProgress(entry.Path, db.JobPhaseDownloading, false)
 					}
 				}
+				onPhase := func(phase string) {
+					emitProgress(entry.Path, phase, true)
+				}
 
-				err := s.downloadAndCommitEntry(poolCtx, repo, snap, entry, onDelta)
+				err := s.downloadAndCommitEntry(poolCtx, repo, snap, entry, onDelta, onPhase)
+				s.threadSem.Release()
 				if err != nil {
 					if poolCtx.Err() != nil {
 						_ = s.db.WithContext(context.Background()).Model(&db.FileEntry{}).
@@ -1976,6 +2089,7 @@ func (s *Service) runDownloadPool(
 						return
 					}
 
+					slog.Error("file download failed", "job_id", job.ID, "repo", repo.RepoID, "file", entry.Path, "error", err)
 					_ = s.db.WithContext(context.Background()).Model(&db.FileEntry{}).
 						Where("id = ?", entry.ID).
 						Update("state", db.FileStateFailed).Error
@@ -2002,7 +2116,8 @@ func (s *Service) runDownloadPool(
 					transferred.Add(entry.Size - fileBytesAccounted)
 				}
 				completed.Add(1)
-				emitProgress(entry.Path, true)
+				slog.Info("file stored", "job_id", job.ID, "repo", repo.RepoID, "file", entry.Path)
+				emitProgress(entry.Path, db.JobPhaseDownloading, true)
 			}
 		}()
 	}
@@ -2026,6 +2141,7 @@ func (s *Service) downloadAndCommitEntry(
 	snap *db.Snapshot,
 	entry db.FileEntry,
 	onDelta func(delta int64),
+	onPhase func(phase string),
 ) error {
 	partPath := s.StagingPath(repo.ID, snap.CommitSHA, entry.Path)
 
@@ -2045,9 +2161,11 @@ func (s *Service) downloadAndCommitEntry(
 
 	// If a complete .part file is already on disk, verify and commit without hitting upstream.
 	if entry.Size > 0 && existingLen == entry.Size {
+		onPhase(db.JobPhaseVerifying)
 		sum, err := hashFile(ctx, partPath)
 		if err == nil && (expectedSHA == "" || sum == expectedSHA) {
 			onDelta(existingLen)
+			onPhase(db.JobPhaseStoring)
 			return s.commitPartFile(ctx, partPath, entry, sum, existingLen, "")
 		}
 		_ = os.Remove(partPath)
@@ -2089,6 +2207,7 @@ func (s *Service) downloadAndCommitEntry(
 
 	if existingLen > 0 && stream.StatusCode == http.StatusPartialContent {
 		// Hash existing prefix so SHA-256 covers the complete file in one pass.
+		onPhase(db.JobPhaseVerifying)
 		if err := hashFileInto(ctx, partPath, hasher); err != nil {
 			return fmt.Errorf("hash existing part file: %w", err)
 		}
@@ -2108,6 +2227,7 @@ func (s *Service) downloadAndCommitEntry(
 		}
 	}
 
+	onPhase(db.JobPhaseDownloading)
 	buf := make([]byte, downloadCopyBufferBytes)
 	var written int64
 	var streamErr error
@@ -2118,6 +2238,12 @@ func (s *Service) downloadAndCommitEntry(
 		}
 		n, readErr := stream.Body.Read(buf)
 		if n > 0 {
+			if s.limiter != nil {
+				if waitErr := s.limiter.Wait(ctx, n); waitErr != nil {
+					streamErr = waitErr
+					break
+				}
+			}
 			chunk := buf[:n]
 			if _, wErr := partFile.Write(chunk); wErr != nil {
 				streamErr = fmt.Errorf("write part file: %w", wErr)
@@ -2135,12 +2261,16 @@ func (s *Service) downloadAndCommitEntry(
 		}
 	}
 
-	syncErr := partFile.Sync()
-	closeErr := partFile.Close()
 	if streamErr != nil {
+		_ = partFile.Sync()
+		_ = partFile.Close()
 		// Preserve .part file on disk so subsequent retry can resume from existingLen+written!
 		return streamErr
 	}
+
+	onPhase(db.JobPhaseVerifying)
+	syncErr := partFile.Sync()
+	closeErr := partFile.Close()
 	if syncErr != nil {
 		return fmt.Errorf("sync part file: %w", syncErr)
 	}
@@ -2174,6 +2304,7 @@ func (s *Service) downloadAndCommitEntry(
 		return fmt.Errorf("sha256 mismatch: got %s, expected %s", computedSHA, expectedSHA)
 	}
 
+	onPhase(db.JobPhaseStoring)
 	return s.commitPartFile(ctx, partPath, entry, computedSHA, finalSize, stream.ContentType)
 }
 
@@ -2232,6 +2363,23 @@ func (s *Service) completeSyncSuccess(
 	downloadedFiles int,
 	reusedFiles int,
 ) {
+	job.Phase = db.JobPhaseFinalizing
+	_ = s.db.WithContext(ctx).Model(&db.SyncJob{}).Where("id = ?", job.ID).Update("phase", db.JobPhaseFinalizing).Error
+	s.hub.Publish(events.Event{
+		Type: events.EventProgress,
+		Payload: ProgressEvent{
+			JobID:          job.ID,
+			RepositoryID:   repo.ID,
+			RepoID:         repo.RepoID,
+			Phase:          db.JobPhaseFinalizing,
+			File:           job.CurrentFile,
+			BytesDone:      job.TotalBytes,
+			BytesTotal:     job.TotalBytes,
+			CompletedFiles: job.CompletedFiles,
+			TotalFiles:     job.TotalFiles,
+		},
+	})
+
 	now := time.Now().UTC()
 	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var curRepo db.Repository
@@ -2282,10 +2430,20 @@ func (s *Service) completeSyncSuccess(
 	})
 	finished := time.Now().UTC()
 	job.Status = db.JobStatusCompleted
+	job.Phase = db.JobPhaseCompleted
 	job.SummaryJSON = string(summary)
 	job.FinishedAt = &finished
+	job.Repository = repo
 	_ = s.db.WithContext(ctx).Save(job).Error
 	s.publishJob(*job)
+
+	slog.Info("mirror sync completed",
+		"job_id", job.ID,
+		"repo", repo.RepoID,
+		"commit", shortSHA(targetSnap.CommitSHA),
+		"downloaded", downloadedFiles,
+		"reused", reusedFiles,
+	)
 
 	msg := fmt.Sprintf("Synced %s at %s (%d downloaded, %d reused)",
 		repo.RepoID, shortSHA(targetSnap.CommitSHA), downloadedFiles, reusedFiles)
@@ -2352,12 +2510,14 @@ func (s *Service) handleUpstreamFetchError(bgCtx, jobCtx context.Context, job *d
 func (s *Service) finalizeJobFailed(ctx context.Context, job *db.SyncJob, repo *db.Repository, err error) {
 	now := time.Now().UTC()
 	job.Status = db.JobStatusFailed
+	job.Phase = db.JobPhaseFailed
 	if err != nil {
 		job.ErrorMessage = err.Error()
 	}
 	job.FinishedAt = &now
 	_ = s.db.WithContext(ctx).Save(job).Error
 	s.publishJob(*job)
+	slog.Error("sync job failed", "job_id", job.ID, "repo_id", job.RepositoryID, "error", job.ErrorMessage)
 
 	if repo != nil {
 		_ = s.db.WithContext(ctx).Model(&db.Repository{}).Where("id = ?", repo.ID).Updates(map[string]any{
@@ -2381,12 +2541,14 @@ func (s *Service) finalizeJobCanceled(ctx context.Context, job *db.SyncJob, repo
 	wasPaused := s.consumePausedFlag(job.ID) || job.Status == db.JobStatusPaused
 	if wasPaused {
 		job.Status = db.JobStatusPaused
+		job.Phase = db.JobPhasePaused
 		job.FinishedAt = nil
 		_ = s.db.WithContext(ctx).Save(job).Error
 		s.publishJob(*job)
 	} else {
 		now := time.Now().UTC()
 		job.Status = db.JobStatusCanceled
+		job.Phase = db.JobPhaseCanceled
 		job.FinishedAt = &now
 		_ = s.db.WithContext(ctx).Save(job).Error
 		s.publishJob(*job)

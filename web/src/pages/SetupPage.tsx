@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { DeepwellMark } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ interface SetupPageProps {
 }
 
 export function SetupPage({ onComplete }: SetupPageProps) {
+  useDocumentTitle("Setup");
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");

@@ -156,7 +156,7 @@ func run(configPath string, logger *slog.Logger) error {
 
 	spaHandler := web.NewHandler()
 
-	rootHandler := newRootDispatcher(apiHandler, hfHandler, spaHandler)
+	rootHandler := withRequestLogging(logger, newRootDispatcher(apiHandler, hfHandler, spaHandler))
 
 	srv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
@@ -167,7 +167,7 @@ func run(configPath string, logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("deepwell listening",
+		logger.Info("DeepWell server listening",
 			"addr", cfg.Server.ListenAddr,
 			"storage", cfg.Storage.Type,
 			"data_dir", cfg.DataDir,
@@ -221,6 +221,94 @@ func newRootDispatcher(apiHandler, hfHandler, spaHandler http.Handler) http.Hand
 			hfHandler.ServeHTTP(w, r)
 		default:
 			spaHandler.ServeHTTP(w, r)
+		}
+	})
+}
+
+type statusCapturingWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int64
+}
+
+func (w *statusCapturingWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusCapturingWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.bytes += int64(n)
+	return n, err
+}
+
+func (w *statusCapturingWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (w *statusCapturingWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func withRequestLogging(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusCapturingWriter{ResponseWriter: w}
+
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.Error("http handler panic recovered",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", rec,
+				)
+				if sw.status == 0 {
+					http.Error(w, "internal server error", http.StatusInternalServerError)
+				}
+			}
+		}()
+
+		next.ServeHTTP(sw, r)
+
+		status := sw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		path := r.URL.Path
+		if path == "/healthz" || path == "/api/v1/events" {
+			return
+		}
+		isAPI := strings.HasPrefix(path, "/api/") || hfapi.IsHFPath(r.URL.EscapedPath())
+		dur := time.Since(start).Round(time.Millisecond)
+		switch {
+		case status >= 500:
+			logger.Error("http request failed",
+				"method", r.Method,
+				"path", path,
+				"status", status,
+				"duration", dur,
+				"bytes", sw.bytes,
+			)
+		case status >= 400 && isAPI:
+			logger.Warn("http client error",
+				"method", r.Method,
+				"path", path,
+				"status", status,
+				"duration", dur,
+			)
+		case isAPI && (r.Method != http.MethodGet || strings.Contains(path, "/resolve/") || strings.Contains(path, "/raw/")):
+			logger.Info("http request",
+				"method", r.Method,
+				"path", path,
+				"status", status,
+				"duration", dur,
+				"bytes", sw.bytes,
+			)
 		}
 	})
 }

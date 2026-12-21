@@ -20,8 +20,10 @@ import {
   shortSHA,
   type RepoKind,
 } from "@/lib/format";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { buildDefaultSelection, parseSelectionJSON } from "@/lib/selection";
 import { FileSelector } from "@/components/FileSelector";
+import { ModelIcon } from "@/components/ModelIcon";
 import { ReadmeRenderer } from "@/components/ReadmeRenderer";
 import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +41,8 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
   const [, setLocation] = useLocation();
   const kind: RepoKind = rawKind === "dataset" ? "dataset" : "model";
   const repoId = `${decodeURIComponent(ns)}/${decodeURIComponent(name)}`;
+
+  useDocumentTitle(`${repoId} — Inspect`);
 
   const [revision, setRevision] = useState("main");
   const [revisionDraft, setRevisionDraft] = useState("main");
@@ -109,7 +113,7 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
       : `https://huggingface.co/${repoId}`;
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {loading ? (
         <div className="space-y-4 py-10">
           <div className="h-7 w-80 rounded bg-white/[0.06]" />
@@ -164,9 +168,12 @@ export function InspectPage({ kind: rawKind, ns, name }: InspectPageProps) {
                 )}
               </div>
 
-              <h1 className="min-w-0">
-                <RepoName repoId={repoId} size="lg" className="flex-wrap" />
-              </h1>
+              <div className="flex items-center gap-3">
+                <ModelIcon repoId={repoId} kind={kind} size="lg" />
+                <h1 className="min-w-0">
+                  <RepoName repoId={repoId} size="lg" className="flex-wrap" />
+                </h1>
+              </div>
 
               <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-400 tabular-nums">
                 <span>{data.tree.files.length} files</span>

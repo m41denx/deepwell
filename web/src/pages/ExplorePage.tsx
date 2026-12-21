@@ -3,7 +3,6 @@ import { Link, useLocation } from "wouter";
 import {
   ArrowUpRight,
   Check,
-  Database,
   Download,
   Heart,
   Lock,
@@ -18,7 +17,9 @@ import {
   parseHFInput,
   type RepoKind,
 } from "@/lib/format";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { cn } from "@/lib/utils";
+import { ModelIcon } from "@/components/ModelIcon";
 import { RepoName } from "@/components/RepoName";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,6 +37,9 @@ const QUICK_FILTERS = [
   { id: "", label: "All" },
   { id: "gguf", label: "GGUF" },
   { id: "engram", label: "Engram" },
+  { id: "strata", label: "Strata" },
+  { id: "basalt", label: "Basalt" },
+  { id: "dspark", label: "DSpark" },
   { id: "vision", label: "Vision" },
   { id: "audio", label: "Audio" },
 ] as const;
@@ -66,6 +70,8 @@ export function ExplorePage() {
   const [sizeClass, setSizeClass] = useState<string>("all");
   const [sort, setSort] = useState<string>("trendingScore");
 
+  useDocumentTitle(query.trim() ? `Search "${query.trim()}" — Explore` : "Explore");
+
   const [items, setItems] = useState<RemoteRepo[]>([]);
   const [mirroredSet, setMirroredSet] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -90,6 +96,21 @@ export function ExplorePage() {
           effectiveFilter = "";
           if (!effectiveQuery.toLowerCase().includes("engram")) {
             effectiveQuery = effectiveQuery ? `${effectiveQuery} engram` : "engram gguf";
+          }
+        } else if (opts.filter === "strata") {
+          effectiveFilter = "";
+          if (!effectiveQuery.toLowerCase().includes("strata")) {
+            effectiveQuery = effectiveQuery ? `${effectiveQuery} strata` : "strata";
+          }
+        } else if (opts.filter === "basalt") {
+          effectiveFilter = "";
+          if (!effectiveQuery.toLowerCase().includes("basalt")) {
+            effectiveQuery = effectiveQuery ? `${effectiveQuery} basalt` : "basalt";
+          }
+        } else if (opts.filter === "dspark") {
+          effectiveFilter = "";
+          if (!effectiveQuery.toLowerCase().includes("dspark")) {
+            effectiveQuery = effectiveQuery ? `${effectiveQuery} dspark` : "dspark";
           }
         } else if (opts.filter === "vision") {
           effectiveFilter = opts.kind === "model" ? "image-text-to-text" : "";
@@ -151,7 +172,7 @@ export function ExplorePage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="space-y-1">
@@ -339,31 +360,31 @@ export function ExplorePage() {
                     className="group -mx-3 grid grid-cols-1 items-center gap-3 rounded-lg px-3 py-3.5 transition-colors hover:bg-white/[0.03] md:grid-cols-[minmax(0,1fr)_210px_140px_28px]"
                   >
                     {/* Repo Identity */}
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {repoKind === "dataset" && (
-                          <Database className="size-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
-                        )}
-                        <RepoName repoId={repo.id} />
-                        {isMirrored && (
-                          <Badge variant="success" className="px-1.5 py-0 text-[10px]">
-                            <Check className="size-2.5" strokeWidth={2.5} />
-                            Mirrored
-                          </Badge>
-                        )}
-                        {repo.gated && (
-                          <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                            <Lock className="size-2.5" strokeWidth={2} />
-                            Gated
-                          </Badge>
-                        )}
-                      </div>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ModelIcon repoId={repo.id} kind={repoKind} size="md" />
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <RepoName repoId={repo.id} />
+                          {isMirrored && (
+                            <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                              <Check className="size-2.5" strokeWidth={2.5} />
+                              Mirrored
+                            </Badge>
+                          )}
+                          {repo.gated && (
+                            <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
+                              <Lock className="size-2.5" strokeWidth={2} />
+                              Gated
+                            </Badge>
+                          )}
+                        </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
-                        {repo.license && <span>{repo.license}</span>}
-                        {repo.last_modified && (
-                          <span>Updated {formatRelativeTime(repo.last_modified)}</span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
+                          {repo.license && <span>{repo.license}</span>}
+                          {repo.last_modified && (
+                            <span>Updated {formatRelativeTime(repo.last_modified)}</span>
+                          )}
+                        </div>
                       </div>
                     </div>
 

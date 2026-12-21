@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 
@@ -142,6 +143,11 @@ func (s *Scheduler) reloadLocked(ctx context.Context) error {
 		delete(s.entryID, repoID)
 	}
 
+	if settings.GlobalSyncPolicy == db.SyncPolicyManualOnly {
+		slog.Info("scheduler reloaded: global policy is manual_only; automatic syncs disabled")
+		return nil
+	}
+
 	defaultSpec := strings.TrimSpace(settings.DefaultSyncSchedule)
 
 	for _, repo := range repos {
@@ -170,6 +176,7 @@ func (s *Scheduler) reloadLocked(ctx context.Context) error {
 		s.entryID[rID] = eid
 	}
 
+	slog.Info("scheduler reloaded", "scheduled_repos", len(s.entryID), "global_policy", settings.GlobalSyncPolicy)
 	return nil
 }
 
@@ -182,10 +189,13 @@ func (s *Scheduler) triggerRepo(repoID uint, repoName string) {
 		return
 	}
 
+	slog.Info("scheduled sync triggered", "repo_id", repoID, "repo", repoName)
 	_, err := s.starter.StartSync(runCtx, repoID, db.JobTriggerSchedule)
 	if err == nil || errors.Is(err, mirror.ErrSyncInProgress) || errors.Is(err, mirror.ErrRepoNotFound) {
 		return
 	}
+
+	slog.Error("scheduled sync trigger failed", "repo_id", repoID, "repo", repoName, "error", err)
 
 	_ = s.db.LogActivity(context.Background(), db.ActivityLevelError, "scheduler.trigger_failed", repoName,
 		fmt.Sprintf("Scheduled sync trigger failed for %s: %v", repoName, err),

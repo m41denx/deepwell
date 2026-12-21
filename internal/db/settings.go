@@ -20,24 +20,32 @@ import (
 const (
 	DefaultUpstreamURL            = "https://huggingface.co"
 	DefaultSyncSchedule           = "0 3 * * 0"
+	DefaultGlobalSyncPolicy       = SyncPolicyPerRepo
 	DefaultMetadataTTLSeconds     = 3600
-	DefaultMaxConcurrentDownloads = 3
+	DefaultMaxConcurrentDownloads = 1
+	DefaultMaxConcurrentJobs      = 1
+	DefaultMaxParallelThreads     = 1
+	DefaultDownloadSpeedLimitMBPS = 0.0
 )
 
 const (
-	settingKeyUpstreamURL                    = "upstream_url"
-	settingKeyHFToken                        = "hf_token"
-	settingKeyHFTokenPreview                 = "hf_token_preview"
-	settingKeyPullThroughEnabled             = "pull_through_enabled"
-	settingKeyPullThroughAllowlist           = "pull_through_allowlist"
-	settingKeyPullThroughContinueOnDisconn   = "pull_through_continue_on_disconnect"
-	settingKeyPullThroughMetadataTTLSeconds  = "pull_through_metadata_ttl_seconds"
-	settingKeyPullThroughMaxFileBytes        = "pull_through_max_file_bytes"
-	settingKeyPullThroughMaxTotalBytes       = "pull_through_max_total_bytes"
-	settingKeyAllowAnonymousHFRead           = "allow_anonymous_hf_read"
-	settingKeyAllowAnonymousPullThrough      = "allow_anonymous_pull_through"
-	settingKeyDefaultSyncSchedule            = "default_sync_schedule"
-	settingKeyMaxConcurrentDownloads         = "max_concurrent_downloads"
+	settingKeyUpstreamURL                   = "upstream_url"
+	settingKeyHFToken                       = "hf_token"
+	settingKeyHFTokenPreview                = "hf_token_preview"
+	settingKeyPullThroughEnabled            = "pull_through_enabled"
+	settingKeyPullThroughAllowlist          = "pull_through_allowlist"
+	settingKeyPullThroughContinueOnDisconn  = "pull_through_continue_on_disconnect"
+	settingKeyPullThroughMetadataTTLSeconds = "pull_through_metadata_ttl_seconds"
+	settingKeyPullThroughMaxFileBytes       = "pull_through_max_file_bytes"
+	settingKeyPullThroughMaxTotalBytes      = "pull_through_max_total_bytes"
+	settingKeyAllowAnonymousHFRead          = "allow_anonymous_hf_read"
+	settingKeyAllowAnonymousPullThrough     = "allow_anonymous_pull_through"
+	settingKeyDefaultSyncSchedule           = "default_sync_schedule"
+	settingKeyGlobalSyncPolicy              = "global_sync_policy"
+	settingKeyMaxConcurrentDownloads        = "max_concurrent_downloads"
+	settingKeyMaxConcurrentJobs             = "max_concurrent_jobs"
+	settingKeyMaxParallelThreads            = "max_parallel_threads"
+	settingKeyDownloadSpeedLimitMBPS        = "download_speed_limit_mbps"
 )
 
 // RuntimeSettings holds UI-mutable runtime settings persisted in SQLite.
@@ -55,7 +63,11 @@ type RuntimeSettings struct {
 	AllowAnonymousHFRead            bool     `json:"allow_anonymous_hf_read"`
 	AllowAnonymousPullThrough       bool     `json:"allow_anonymous_pull_through"`
 	DefaultSyncSchedule             string   `json:"default_sync_schedule"`
+	GlobalSyncPolicy                string   `json:"global_sync_policy"`
 	MaxConcurrentDownloads          int      `json:"max_concurrent_downloads"`
+	MaxConcurrentJobs               int      `json:"max_concurrent_jobs"`
+	MaxParallelThreads              int      `json:"max_parallel_threads"`
+	DownloadSpeedLimitMBPS          float64  `json:"download_speed_limit_mbps"`
 }
 
 // SecretUpdate models a partial update for a write-only secret field:
@@ -109,7 +121,11 @@ type RuntimeSettingsUpdate struct {
 	AllowAnonymousHFRead            *bool        `json:"allow_anonymous_hf_read,omitempty"`
 	AllowAnonymousPullThrough       *bool        `json:"allow_anonymous_pull_through,omitempty"`
 	DefaultSyncSchedule             *string      `json:"default_sync_schedule,omitempty"`
+	GlobalSyncPolicy                *string      `json:"global_sync_policy,omitempty"`
 	MaxConcurrentDownloads          *int         `json:"max_concurrent_downloads,omitempty"`
+	MaxConcurrentJobs               *int         `json:"max_concurrent_jobs,omitempty"`
+	MaxParallelThreads              *int         `json:"max_parallel_threads,omitempty"`
+	DownloadSpeedLimitMBPS          *float64     `json:"download_speed_limit_mbps,omitempty"`
 }
 
 // DefaultRuntimeSettings returns the baseline RuntimeSettings before DB overrides.
@@ -127,7 +143,11 @@ func DefaultRuntimeSettings() *RuntimeSettings {
 		AllowAnonymousHFRead:            true,
 		AllowAnonymousPullThrough:       false,
 		DefaultSyncSchedule:             DefaultSyncSchedule,
+		GlobalSyncPolicy:                DefaultGlobalSyncPolicy,
 		MaxConcurrentDownloads:          DefaultMaxConcurrentDownloads,
+		MaxConcurrentJobs:               DefaultMaxConcurrentJobs,
+		MaxParallelThreads:              DefaultMaxParallelThreads,
+		DownloadSpeedLimitMBPS:          DefaultDownloadSpeedLimitMBPS,
 	}
 }
 
@@ -258,9 +278,33 @@ func getRuntimeSettingsTx(tx *gorm.DB, vault *crypto.Vault) (*RuntimeSettings, e
 	if r, ok := byKey[settingKeyDefaultSyncSchedule]; ok {
 		s.DefaultSyncSchedule = strings.TrimSpace(r.Value)
 	}
+	if r, ok := byKey[settingKeyGlobalSyncPolicy]; ok {
+		pol := strings.TrimSpace(r.Value)
+		if pol == SyncPolicyPerRepo || pol == SyncPolicyManualOnly {
+			s.GlobalSyncPolicy = pol
+		}
+	}
 	if r, ok := byKey[settingKeyMaxConcurrentDownloads]; ok {
 		if n, err := strconv.Atoi(r.Value); err == nil && n >= 1 {
 			s.MaxConcurrentDownloads = n
+		}
+	}
+	if r, ok := byKey[settingKeyMaxConcurrentJobs]; ok {
+		if n, err := strconv.Atoi(r.Value); err == nil && n >= 1 {
+			s.MaxConcurrentJobs = n
+		}
+	}
+	if r, ok := byKey[settingKeyMaxParallelThreads]; ok {
+		if n, err := strconv.Atoi(r.Value); err == nil && n >= 1 {
+			s.MaxParallelThreads = n
+			s.MaxConcurrentDownloads = n
+		}
+	} else if _, ok := byKey[settingKeyMaxConcurrentDownloads]; ok {
+		s.MaxParallelThreads = s.MaxConcurrentDownloads
+	}
+	if r, ok := byKey[settingKeyDownloadSpeedLimitMBPS]; ok {
+		if f, err := strconv.ParseFloat(r.Value, 64); err == nil && f >= 0 {
+			s.DownloadSpeedLimitMBPS = f
 		}
 	}
 
@@ -385,11 +429,52 @@ func (d *Database) SaveRuntimeSettings(ctx context.Context, vault *crypto.Vault,
 				return err
 			}
 		}
+		if update.GlobalSyncPolicy != nil {
+			pol := strings.TrimSpace(*update.GlobalSyncPolicy)
+			if pol != SyncPolicyPerRepo && pol != SyncPolicyManualOnly {
+				return fmt.Errorf("invalid global_sync_policy %q", pol)
+			}
+			if err := upsertSetting(tx, settingKeyGlobalSyncPolicy, pol, false, now); err != nil {
+				return err
+			}
+		}
 		if update.MaxConcurrentDownloads != nil {
 			if *update.MaxConcurrentDownloads < 1 {
 				return errors.New("max_concurrent_downloads must be >= 1")
 			}
 			if err := upsertSetting(tx, settingKeyMaxConcurrentDownloads, strconv.Itoa(*update.MaxConcurrentDownloads), false, now); err != nil {
+				return err
+			}
+			if update.MaxParallelThreads == nil {
+				if err := upsertSetting(tx, settingKeyMaxParallelThreads, strconv.Itoa(*update.MaxConcurrentDownloads), false, now); err != nil {
+					return err
+				}
+			}
+		}
+		if update.MaxConcurrentJobs != nil {
+			if *update.MaxConcurrentJobs < 1 {
+				return errors.New("max_concurrent_jobs must be >= 1")
+			}
+			if err := upsertSetting(tx, settingKeyMaxConcurrentJobs, strconv.Itoa(*update.MaxConcurrentJobs), false, now); err != nil {
+				return err
+			}
+		}
+		if update.MaxParallelThreads != nil {
+			if *update.MaxParallelThreads < 1 {
+				return errors.New("max_parallel_threads must be >= 1")
+			}
+			if err := upsertSetting(tx, settingKeyMaxParallelThreads, strconv.Itoa(*update.MaxParallelThreads), false, now); err != nil {
+				return err
+			}
+			if err := upsertSetting(tx, settingKeyMaxConcurrentDownloads, strconv.Itoa(*update.MaxParallelThreads), false, now); err != nil {
+				return err
+			}
+		}
+		if update.DownloadSpeedLimitMBPS != nil {
+			if *update.DownloadSpeedLimitMBPS < 0 {
+				return errors.New("download_speed_limit_mbps must be >= 0")
+			}
+			if err := upsertSetting(tx, settingKeyDownloadSpeedLimitMBPS, strconv.FormatFloat(*update.DownloadSpeedLimitMBPS, 'f', -1, 64), false, now); err != nil {
 				return err
 			}
 		}

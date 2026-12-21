@@ -27,10 +27,11 @@ var (
 	ggufShardRe  = regexp.MustCompile(`(?i)-(\d{4,5})-of-(\d{4,5})\.(?:gguf|gguf_file)$`)
 	anyShardRe   = regexp.MustCompile(`(?i)-(\d{4,5})-of-(\d{4,5})(?:\.[^./]+)+$`)
 	pleTokenRe   = regexp.MustCompile(`(?i)(?:^|[-_./ ])ple(?:$|[-_./ ])`)
-	precisionRe  = regexp.MustCompile(`(?i)(?:^|[-_.])(fp16|bf16|fp8|fp32)(?:$|[-_.])`)
+	precisionRe  = regexp.MustCompile(`(?i)(?:^|[-_.])(fp16|bf16|fp8|fp32|nvfp4|mxfp8|fp4)(?:$|[-_.])`)
 	quantTokenRe = regexp.MustCompile(
-		`(?i)(?:^|[-_./ ])((?:UD-)?(?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_(?:XXS|XS|S|M|L|XL))?|Q[458]_[01](?:_\d+_\d+)?|TQ[12]_0|MXFP4(?:_MOE)?|BF16|F16|F32|FP16|FP32|FP8))(?:$|[-_./ ])`,
+		`(?i)(?:^|[-_./ ])((?:UD-)?(?:IQ[1-4]_(?:XXS|XS|S|M|NL)|Q[2-8]_K(?:_(?:XXS|XS|S|M|L|XL))?|Q[458]_[01](?:_\d+_\d+)?|TQ[12]_0|NVFP4|MXFP8|MXFP4(?:_MOE)?|STQ|BF16|F16|F32|FP16|FP32|FP8|FP4|Q[2-8]))(?:$|[-_./ ])`,
 	)
+	strataVariantRe = regexp.MustCompile(`(?i)(?:^|[-_.])(ultra|balanced(?:-v\d+)?|compact(?:-v\d+)?|d?mtp\d*(?:-ptq-[a-f0-9]+)?|vision|loop|q\d+)(?:$|[-_.])`)
 )
 
 // recommendedQuantOrder defines the priority order for flagging a single
@@ -171,7 +172,7 @@ func classifyModel(tree *ClassifiedTree, files []FileInput) {
 			qg.TotalSize += cf.Size
 			quantFiles[name] = append(quantFiles[name], cf)
 
-		case CategoryVision, CategoryAudio, CategorySafetensors:
+		case CategoryStrata, CategoryBasalt, CategoryDSpark, CategoryVision, CategoryAudio, CategorySafetensors:
 			key := cf.GroupKey
 			if key == "" {
 				key = string(cf.Category)
@@ -269,8 +270,51 @@ func classifyModelFile(f FileInput, folderPrecisions map[string]int) ClassifiedF
 
 	isGGUF := strings.HasSuffix(lowerBase, ".gguf")
 	isGGUFFile := strings.HasSuffix(lowerBase, ".gguf_file")
+	isStrata := strings.HasSuffix(lowerBase, ".strata")
+	isBasalt := strings.HasSuffix(lowerBase, ".basalt")
+	isRadBundle := strings.HasSuffix(lowerBase, ".rad") ||
+		strings.HasSuffix(lowerBase, ".rad.sha256") ||
+		strings.HasSuffix(lowerBase, ".recipe")
 
-	// 1. Engram / PLE detection (MUST run before general GGUF weight detection).
+	// 1. Basalt single-file / multi-pack NVFP4, MXFP8, IQ, DSpark packs (*.basalt).
+	if isBasalt {
+		variant := extractBasaltVariant(base)
+		cf.Category = CategoryBasalt
+		cf.Quant = extractQuant(rel)
+		cf.GroupKey = "basalt:" + variant
+		return cf
+	}
+
+	// 2. Strata bundle files (*.strata) and sharded strata-*.safetensors bundles.
+	if isStrata {
+		variant := extractStrataVariant(base)
+		cf.Category = CategoryStrata
+		cf.GroupKey = "strata:" + variant
+		return cf
+	}
+	if strings.HasPrefix(lowerBase, "strata-") && strings.HasSuffix(lowerBase, ".safetensors") {
+		cf.Category = CategoryStrata
+		switch {
+		case strings.Contains(lowerBase, "mtp"):
+			cf.GroupKey = "strata:MTP"
+		case strings.Contains(lowerBase, "vision"):
+			cf.GroupKey = "strata:Vision"
+		default:
+			cf.GroupKey = "strata:Weights"
+		}
+		return cf
+	}
+
+	// 3. DSpark speculators / drafters (*dspark*.gguf, *.rad, *.recipe).
+	if isRadBundle || (isGGUF && strings.Contains(lowerBase, "dspark")) {
+		variant := extractDSparkVariant(rel, base)
+		cf.Category = CategoryDSpark
+		cf.Quant = extractQuant(rel)
+		cf.GroupKey = "dspark:" + variant
+		return cf
+	}
+
+	// 4. Engram / PLE detection (MUST run before general GGUF weight detection).
 	if (isGGUF || isGGUFFile) && isEngramPath(rel, lowerBase) {
 		idx, total := parseGGUFShard(rel)
 		quant := extractQuant(rel)
@@ -285,7 +329,7 @@ func classifyModelFile(f FileInput, folderPrecisions map[string]int) ClassifiedF
 		return cf
 	}
 
-	// 2. MMProj detection.
+	// 5. MMProj detection.
 	if isGGUF && strings.Contains(lowerBase, "mmproj") {
 		cf.Category = CategoryMMProj
 		cf.Quant = extractQuant(rel)
@@ -293,7 +337,7 @@ func classifyModelFile(f FileInput, folderPrecisions map[string]int) ClassifiedF
 		return cf
 	}
 
-	// 3. Remaining GGUF weight files & multi-shard grouping.
+	// 6. Remaining GGUF weight files & multi-shard grouping.
 	if isGGUF {
 		idx, total := parseGGUFShard(rel)
 		quant := extractQuant(rel)
@@ -604,8 +648,56 @@ func classifyStandaloneWeight(rel, lowerBase string) (FileCategory, string) {
 	}
 }
 
+func extractBasaltVariant(base string) string {
+	stem := base
+	if strings.HasSuffix(strings.ToLower(stem), ".basalt") {
+		stem = stem[:len(stem)-len(".basalt")]
+	}
+	if q := findLastQuantToken(stem); q != "" {
+		if strings.Contains(strings.ToLower(stem), "dspark") {
+			return q + "-DSpark"
+		}
+		return q
+	}
+	return stem
+}
+
+func extractStrataVariant(base string) string {
+	stem := base
+	if strings.HasSuffix(strings.ToLower(stem), ".strata") {
+		stem = stem[:len(stem)-len(".strata")]
+	}
+	if m := strataVariantRe.FindStringSubmatch(stem); len(m) == 2 {
+		return m[1]
+	}
+	return stem
+}
+
+func extractDSparkVariant(rel, base string) string {
+	lower := strings.ToLower(base)
+	if strings.HasSuffix(lower, ".rad") || strings.HasSuffix(lower, ".rad.sha256") || strings.HasSuffix(lower, ".recipe") {
+		if q := findLastQuantToken(base); q != "" {
+			return "RAD-" + q
+		}
+		return "RAD-Bundle"
+	}
+	if q := extractQuant(rel); q != "" {
+		return q
+	}
+	return stripGGUFExt(base)
+}
+
 func formatComponentLabel(key string) string {
 	base, prec, hasPrec := strings.Cut(key, ":")
+	if base == "basalt" && hasPrec && prec != "" {
+		return prec
+	}
+	if base == "strata" && hasPrec && prec != "" {
+		return prec
+	}
+	if base == "dspark" && hasPrec && prec != "" {
+		return prec
+	}
 	var label string
 	switch base {
 	case "vae":
@@ -637,6 +729,12 @@ func formatComponentLabel(key string) string {
 func isEssentialMetadata(rel, lowerRel, lowerBase string) bool {
 	if lowerBase == "readme.md" ||
 		lowerBase == "config.json" ||
+		lowerBase == "configuration.json" ||
+		lowerBase == "hf_quant_config.json" ||
+		lowerBase == "params.json" ||
+		lowerBase == "tekken.json" ||
+		lowerBase == "tiktoken.model" ||
+		lowerBase == "sha256sums.txt" ||
 		lowerBase == "generation_config.json" ||
 		lowerBase == "special_tokens_map.json" ||
 		lowerBase == "added_tokens.json" ||
@@ -654,13 +752,14 @@ func isEssentialMetadata(rel, lowerRel, lowerBase string) bool {
 	if strings.HasPrefix(lowerBase, "tokenizer") ||
 		strings.HasPrefix(lowerBase, "vocab.") ||
 		strings.HasPrefix(lowerBase, "chat_template") ||
+		strings.HasSuffix(lowerBase, ".jinja") ||
 		strings.HasPrefix(lowerBase, "license") ||
 		strings.HasSuffix(lowerBase, ".index.json") {
 		return true
 	}
 
-	// Tokenizer files nested under tokenizer/ or tokenizer_2/ directories.
-	if strings.HasPrefix(lowerRel, "tokenizer/") || strings.HasPrefix(lowerRel, "tokenizer_") {
+	// Tokenizer files nested under tokenizer/, tokenizer-compat/, or tokenizer_2/ directories.
+	if strings.HasPrefix(lowerRel, "tokenizer/") || strings.HasPrefix(lowerRel, "tokenizer_") || strings.HasPrefix(lowerRel, "tokenizer-") {
 		return true
 	}
 

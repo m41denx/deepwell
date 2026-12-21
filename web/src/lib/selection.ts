@@ -261,6 +261,31 @@ export function buildDefaultSelection(tree: ClassifiedTree): SelectionSpec {
   }
 
   if (components.length > 0) {
+    const basalt = components.filter((c) => c.category === "basalt");
+    if (basalt.length > 0) {
+      const preferred =
+        basalt.find((b) => /nvfp4/i.test(b.label)) ??
+        [...basalt].sort((a, b) => a.total_size - b.total_size)[0];
+      return {
+        all_files: false,
+        components: [preferred.key],
+        include_meta: true,
+      };
+    }
+
+    const strata = components.filter((c) => c.category === "strata");
+    if (strata.length > 0) {
+      const primary =
+        strata.find((s) => /^balanced/i.test(s.label)) ??
+        strata.find((s) => /^compact/i.test(s.label)) ??
+        [...strata].sort((a, b) => a.total_size - b.total_size)[0];
+      return {
+        all_files: false,
+        components: [primary.key],
+        include_meta: true,
+      };
+    }
+
     return {
       all_files: false,
       components: components.map((c) => c.key),

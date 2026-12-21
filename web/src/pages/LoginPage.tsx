@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api } from "@/lib/api";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { DeepwellMark } from "@/components/Layout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,6 +11,7 @@ interface LoginPageProps {
 }
 
 export function LoginPage({ onSuccess }: LoginPageProps) {
+  useDocumentTitle("Sign In");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -45,7 +47,7 @@ export function LoginPage({ onSuccess }: LoginPageProps) {
           <div className="space-y-1">
             <h1 className="text-xl font-semibold tracking-tight text-zinc-50">Sign in</h1>
             <p className="text-xs leading-relaxed text-zinc-400">
-              Enter your Deepwell administrator credentials to manage mirrors.
+              Enter your DeepWell administrator credentials to manage mirrors.
             </p>
           </div>
         </div>

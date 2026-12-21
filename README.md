@@ -1,8 +1,8 @@
-# Deepwell
+# DeepWell
 
-**A self-hosted Hugging Face mirror and registry for GGUF models (including split shards, engram/PLE tables, and multimodal assets) and datasets.**
+**A self-hosted Hugging Face mirror and registry for GGUF models (including split shards, engram/PLE tables, multimodal assets), Strata bundles, Basalt NVFP4/MXFP8 packs, DSpark speculators, and datasets.**
 
-Deepwell keeps archival, takedown-proof copies of Hugging Face repositories on your own Local FS or S3 storage and serves them over a Hugging Face Hub-compatible HTTP API (`HF_ENDPOINT`) — ready for air-gapped networks, `vLLM`, `llama-server`, Unsloth Studio, `huggingface_hub`, and `datasets`.
+DeepWell keeps archival, takedown-proof copies of Hugging Face repositories on your own Local FS or S3 storage and serves them over a Hugging Face Hub-compatible HTTP API (`HF_ENDPOINT`) — ready for air-gapped networks, `vLLM`, `llama-server`, Unsloth Studio, `huggingface_hub`, and `datasets`.
 
 ## Features
 

@@ -48,6 +48,26 @@ const SYSTEM_NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
+export function DeepWellGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="none" aria-hidden="true">
+      <ellipse cx="12" cy="6.5" rx="7.5" ry="2.75" stroke="currentColor" strokeWidth="1.9" />
+      <path
+        d="M4.5 6.5V12c0 1.52 3.36 2.75 7.5 2.75s7.5-1.23 7.5-2.75V6.5"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeOpacity="0.82"
+      />
+      <path
+        d="M6.25 13.4V17.5c0 1.24 2.57 2.25 5.75 2.25s5.75-1.01 5.75-2.25v-4.1"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeOpacity="0.52"
+      />
+    </svg>
+  );
+}
+
 export function DeepwellMark({
   size = "md",
   showLabel = true,
@@ -56,22 +76,20 @@ export function DeepwellMark({
   showLabel?: boolean;
 }) {
   const tile = size === "sm" ? "size-6 rounded-md" : "size-7 rounded-lg";
+  const glyph = size === "sm" ? "size-3.5" : "size-4";
   return (
     <span className="inline-flex items-center gap-2.5 select-none">
       <span
         className={cn(
-          "flex shrink-0 items-center justify-center bg-zinc-50 text-zinc-950 shadow-xs",
+          "flex shrink-0 items-center justify-center border border-white/20 bg-zinc-900 text-zinc-50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)]",
           tile,
         )}
       >
-        <svg viewBox="0 0 24 24" className="size-3.5" fill="none" aria-hidden="true">
-          <circle cx="12" cy="12" r="7.5" stroke="currentColor" strokeWidth="2.2" />
-          <circle cx="12" cy="12" r="2.75" fill="currentColor" />
-        </svg>
+        <DeepWellGlyph className={glyph} />
       </span>
       {showLabel && (
         <span className="truncate text-sm font-semibold tracking-tight text-zinc-100">
-          deepwell
+          DeepWell
         </span>
       )}
     </span>
@@ -100,7 +118,7 @@ function buildBreadcrumbs(location: string): Crumb[] {
   }
   if (location === "/activity" || location === "/jobs") return [{ label: "Activity log" }];
   if (location === "/settings") return [{ label: "Settings" }];
-  return [{ label: "Deepwell" }];
+  return [{ label: "DeepWell" }];
 }
 
 export function Layout({ user, onLogout, children }: LayoutProps) {
@@ -118,24 +136,21 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
     <TooltipProvider delayDuration={150}>
       <SidebarProvider defaultOpen>
         <Sidebar collapsible="icon">
-          <SidebarHeader className="h-13 justify-center border-b border-sidebar-border px-3">
+          <SidebarHeader className="h-13 justify-center border-b border-sidebar-border px-2">
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   asChild
-                  size="sm"
-                  tooltip="deepwell"
-                  className="hover:bg-transparent"
+                  size="default"
+                  tooltip="DeepWell"
+                  className="hover:bg-transparent group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:p-0!"
                 >
                   <Link href="/">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-md bg-zinc-50 text-zinc-950">
-                      <svg viewBox="0 0 24 24" className="size-3" fill="none" aria-hidden="true">
-                        <circle cx="12" cy="12" r="7.5" stroke="currentColor" strokeWidth="2.4" />
-                        <circle cx="12" cy="12" r="2.75" fill="currentColor" />
-                      </svg>
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-white/20 bg-zinc-900 text-zinc-50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16)]">
+                      <DeepWellGlyph className="size-3.5" />
                     </span>
-                    <span className="text-[14px] font-semibold tracking-tight text-zinc-100">
-                      deepwell
+                    <span className="text-[14px] font-semibold tracking-tight text-zinc-100 group-data-[collapsible=icon]:hidden">
+                      DeepWell
                     </span>
                   </Link>
                 </SidebarMenuButton>
@@ -143,7 +158,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
             </SidebarMenu>
           </SidebarHeader>
 
-          <SidebarContent className="px-1.5 py-2">
+          <SidebarContent className="py-2">
             <SidebarGroup>
               <SidebarGroupLabel className="px-2 text-[11px] font-medium text-zinc-500">
                 Registry
@@ -216,7 +231,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
           <SidebarRail />
         </Sidebar>
 
-        <SidebarInset className="relative overflow-x-clip bg-[#09090b] text-zinc-100">
+        <SidebarInset className="relative min-w-0 overflow-x-hidden bg-[#09090b] text-zinc-100">
           {/* Subtle hyprr grid + quiet radial light pool (no shader wave) */}
           <div
             aria-hidden="true"
@@ -254,7 +269,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
             </div>
           </header>
 
-          <main className="relative z-10 mx-auto w-full max-w-[1200px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
+          <main className="relative z-10 mx-auto w-full min-w-0 max-w-[1200px] flex-1 px-4 py-7 sm:px-6 lg:px-8">
             {children}
           </main>
         </SidebarInset>

@@ -27,15 +27,15 @@ export function EndpointCard({ publicUrl, className }: EndpointCardProps) {
   };
 
   return (
-    <section className={cn("glass flex flex-col justify-between gap-4 rounded-xl p-5", className)}>
-      <div className="space-y-3">
+    <section className={cn("glass flex min-w-0 flex-col justify-between gap-4 rounded-xl p-5", className)}>
+      <div className="min-w-0 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs font-medium text-zinc-300">Client endpoint</h2>
           <Badge variant="outline">HF compatible</Badge>
         </div>
 
-        <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#09090b]/85 px-3 py-2">
-          <code className="truncate font-mono text-xs text-zinc-100">{resolvedUrl}</code>
+        <div className="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#09090b]/85 px-3 py-2">
+          <code className="min-w-0 truncate font-mono text-xs text-zinc-100">{resolvedUrl}</code>
           <Button
             type="button"
             variant="ghost"

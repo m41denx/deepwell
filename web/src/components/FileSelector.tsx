@@ -8,9 +8,12 @@ import {
   FileCode2,
   FileText,
   Layers,
+  Package,
   RotateCcw,
   Search,
   SlidersHorizontal,
+  Sparkles,
+  Zap,
 } from "lucide-react";
 import type { ClassifiedTree, SelectionSpec } from "@/lib/api";
 import { formatBytes, SCHEDULE_PRESETS } from "@/lib/format";
@@ -115,13 +118,40 @@ export function FileSelector({
   const quants = tree.quants ?? [];
   const engrams = tree.engrams ?? [];
   const mmprojs = tree.mmprojs ?? [];
-  const components = tree.components ?? [];
+  const allComponents = tree.components ?? [];
+  const basaltPacks = useMemo(
+    () => allComponents.filter((c) => c.category === "basalt"),
+    [allComponents],
+  );
+  const strataBundles = useMemo(
+    () => allComponents.filter((c) => c.category === "strata"),
+    [allComponents],
+  );
+  const dsparkGroups = useMemo(
+    () => allComponents.filter((c) => c.category === "dspark"),
+    [allComponents],
+  );
+  const components = useMemo(
+    () =>
+      allComponents.filter(
+        (c) => c.category !== "basalt" && c.category !== "strata" && c.category !== "dspark",
+      ),
+    [allComponents],
+  );
   const datasets = tree.datasets ?? [];
   const metadataFiles = tree.metadata_files ?? [];
 
   const maxQuantSize = useMemo(
     () => quants.reduce((acc, q) => Math.max(acc, q.total_size), 1),
     [quants],
+  );
+  const maxBasaltSize = useMemo(
+    () => basaltPacks.reduce((acc, b) => Math.max(acc, b.total_size), 1),
+    [basaltPacks],
+  );
+  const maxStrataSize = useMemo(
+    () => strataBundles.reduce((acc, s) => Math.max(acc, s.total_size), 1),
+    [strataBundles],
   );
 
   const breakdown = useMemo(() => {
@@ -131,9 +161,14 @@ export function FileSelector({
     let other = 0;
     for (const f of tree.files ?? []) {
       if (!resolved.selectedSet.has(f.path)) continue;
-      if (f.category === "gguf_weight" || f.category === "safetensors") {
+      if (
+        f.category === "gguf_weight" ||
+        f.category === "safetensors" ||
+        f.category === "basalt" ||
+        f.category === "strata"
+      ) {
         weights += f.size;
-      } else if (f.category === "gguf_engram") {
+      } else if (f.category === "gguf_engram" || f.category === "dspark") {
         engram += f.size;
       } else if (f.category === "mmproj" || f.category === "vision" || f.category === "audio") {
         multimodal += f.size;
@@ -230,6 +265,9 @@ export function FileSelector({
     quants.length > 0 ||
     engrams.length > 0 ||
     mmprojs.length > 0 ||
+    basaltPacks.length > 0 ||
+    strataBundles.length > 0 ||
+    dsparkGroups.length > 0 ||
     components.length > 0 ||
     datasets.length > 0;
 
@@ -380,6 +418,230 @@ export function FileSelector({
                         )}
                         style={{ width: `${sizePct}%` }}
                       />
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 1b. Basalt Packs (NVFP4 / MXFP8 / IQ / STQ) */}
+        {basaltPacks.length > 0 && (
+          <section className="space-y-3 border-t border-white/[0.08] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Zap className="size-4 text-zinc-400" strokeWidth={1.75} />
+                <h2 className="text-sm font-medium text-zinc-100">Basalt packs</h2>
+                <Badge variant="outline" className="font-mono text-[10px]">
+                  .basalt
+                </Badge>
+                <span className="text-xs text-zinc-500 tabular-nums">{basaltPacks.length}</span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  const keys = basaltPacks.map((b) => b.key);
+                  const allSelected = keys.every((k) => selection.components?.includes(k));
+                  const others = (selection.components ?? []).filter((k) => !keys.includes(k));
+                  updateSpec({ all_files: false, components: allSelected ? others : [...others, ...keys] });
+                }}
+              >
+                {basaltPacks.every((b) => selection.components?.includes(b.key))
+                  ? "Clear"
+                  : "Select all"}
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {basaltPacks.map((b) => {
+                const checked = selection.all_files || (selection.components ?? []).includes(b.key);
+                const sizePct = Math.max(4, Math.round((b.total_size / maxBasaltSize) * 100));
+                return (
+                  <label
+                    key={b.key}
+                    className={cn(
+                      "relative flex cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-lg border px-3.5 py-2.5 transition-[background-color,border-color]",
+                      checked
+                        ? "border-white/30 bg-white/[0.065] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]"
+                        : "border-white/[0.08] bg-white/[0.015] hover:border-white/[0.16] hover:bg-white/[0.035]",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() =>
+                          updateSpec({
+                            all_files: false,
+                            components: toggleInList(selection.components, b.key),
+                          })
+                        }
+                      />
+                      <div className="min-w-0">
+                        <span className="block truncate font-mono text-[13px] font-medium text-zinc-100">
+                          {b.label}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          {b.files.length === 1 ? "Single pack" : `${b.files.length} files`}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs text-zinc-300 tabular-nums">
+                      {formatBytes(b.total_size)}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.03]"
+                    >
+                      <span
+                        className={cn(
+                          "block h-full transition-colors",
+                          checked ? "bg-zinc-200/70" : "bg-white/15",
+                        )}
+                        style={{ width: `${sizePct}%` }}
+                      />
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 1c. Strata Bundles */}
+        {strataBundles.length > 0 && (
+          <section className="space-y-3 border-t border-white/[0.08] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Package className="size-4 text-zinc-400" strokeWidth={1.75} />
+                <h2 className="text-sm font-medium text-zinc-100">Strata bundles</h2>
+                <Badge variant="outline" className="font-mono text-[10px]">
+                  .strata
+                </Badge>
+                <span className="text-xs text-zinc-500 tabular-nums">{strataBundles.length}</span>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                onClick={() => {
+                  const keys = strataBundles.map((s) => s.key);
+                  const allSelected = keys.every((k) => selection.components?.includes(k));
+                  const others = (selection.components ?? []).filter((k) => !keys.includes(k));
+                  updateSpec({ all_files: false, components: allSelected ? others : [...others, ...keys] });
+                }}
+              >
+                {strataBundles.every((s) => selection.components?.includes(s.key))
+                  ? "Clear"
+                  : "Select all"}
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {strataBundles.map((s) => {
+                const checked = selection.all_files || (selection.components ?? []).includes(s.key);
+                const sizePct = Math.max(4, Math.round((s.total_size / maxStrataSize) * 100));
+                return (
+                  <label
+                    key={s.key}
+                    className={cn(
+                      "relative flex cursor-pointer items-center justify-between gap-3 overflow-hidden rounded-lg border px-3.5 py-2.5 transition-[background-color,border-color]",
+                      checked
+                        ? "border-white/30 bg-white/[0.065] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]"
+                        : "border-white/[0.08] bg-white/[0.015] hover:border-white/[0.16] hover:bg-white/[0.035]",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() =>
+                          updateSpec({
+                            all_files: false,
+                            components: toggleInList(selection.components, s.key),
+                          })
+                        }
+                      />
+                      <div className="min-w-0">
+                        <span className="block truncate font-mono text-[13px] font-medium text-zinc-100">
+                          {s.label}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          {s.files.length === 1 ? "Single bundle" : `${s.files.length} shards`}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs text-zinc-300 tabular-nums">
+                      {formatBytes(s.total_size)}
+                    </span>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-[2px] bg-white/[0.03]"
+                    >
+                      <span
+                        className={cn(
+                          "block h-full transition-colors",
+                          checked ? "bg-zinc-200/70" : "bg-white/15",
+                        )}
+                        style={{ width: `${sizePct}%` }}
+                      />
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* 1d. DSpark Speculators & Drafters */}
+        {dsparkGroups.length > 0 && (
+          <section className="space-y-3 border-t border-white/[0.08] pt-6">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="size-4 text-zinc-400" strokeWidth={1.75} />
+                <h2 className="text-sm font-medium text-zinc-100">DSpark speculators</h2>
+                <Badge variant="outline" className="font-mono text-[10px]">
+                  dspark
+                </Badge>
+              </div>
+              <span className="text-xs text-zinc-500 tabular-nums">{dsparkGroups.length}</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {dsparkGroups.map((d) => {
+                const checked = selection.all_files || (selection.components ?? []).includes(d.key);
+                return (
+                  <label
+                    key={d.key}
+                    className={cn(
+                      "flex cursor-pointer items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 transition-[background-color,border-color]",
+                      checked
+                        ? "border-white/30 bg-white/[0.065]"
+                        : "border-white/[0.08] bg-white/[0.015] hover:border-white/[0.16] hover:bg-white/[0.035]",
+                    )}
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() =>
+                          updateSpec({
+                            all_files: false,
+                            components: toggleInList(selection.components, d.key),
+                          })
+                        }
+                      />
+                      <div className="min-w-0">
+                        <span className="block truncate font-mono text-[13px] font-medium text-zinc-100">
+                          dspark-{d.label}
+                        </span>
+                        <span className="text-[11px] text-zinc-500">
+                          {d.files.length} {d.files.length === 1 ? "file" : "files"}
+                        </span>
+                      </div>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs text-zinc-300 tabular-nums">
+                      {formatBytes(d.total_size)}
                     </span>
                   </label>
                 );
@@ -721,6 +983,9 @@ export function FileSelector({
                     <SelectItem value="all">All categories</SelectItem>
                     <SelectItem value="gguf_weight">gguf_weight</SelectItem>
                     <SelectItem value="gguf_engram">gguf_engram</SelectItem>
+                    <SelectItem value="basalt">basalt</SelectItem>
+                    <SelectItem value="strata">strata</SelectItem>
+                    <SelectItem value="dspark">dspark</SelectItem>
                     <SelectItem value="mmproj">mmproj</SelectItem>
                     <SelectItem value="vision">vision</SelectItem>
                     <SelectItem value="audio">audio</SelectItem>

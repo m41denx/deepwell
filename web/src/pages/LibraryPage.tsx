@@ -1,15 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   Compass,
-  Database,
   RefreshCw,
   Search,
 } from "lucide-react";
-import { api, type Repository, type StorageStatsResponse } from "@/lib/api";
+import {
+  api,
+  type Label as RepoLabel,
+  type Repository,
+  type StorageStatsResponse,
+} from "@/lib/api";
 import { formatBytes, formatRelativeTime, shortSHA } from "@/lib/format";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { useSSE } from "@/lib/sse";
 import { EndpointCard } from "@/components/EndpointCard";
+import { LabelBadge } from "@/components/LabelBadge";
+import { ModelIcon } from "@/components/ModelIcon";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
 import { StorageBreakdownCard } from "@/components/StorageBreakdownCard";
@@ -33,9 +40,12 @@ import {
 } from "@/components/ui/table";
 
 export function LibraryPage() {
+  useDocumentTitle("Library");
+  const [, setLocation] = useLocation();
   const { lastJobEventAt } = useSSE();
 
   const [repos, setRepos] = useState<Repository[]>([]);
+  const [labels, setLabels] = useState<RepoLabel[]>([]);
   const [storageStats, setStorageStats] = useState<StorageStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -44,28 +54,32 @@ export function LibraryPage() {
   const [kind, setKind] = useState("all");
   const [status, setStatus] = useState("all");
   const [origin, setOrigin] = useState("all");
+  const [labelFilter, setLabelFilter] = useState("all");
   const [syncingId, setSyncingId] = useState<number | null>(null);
 
   const loadRepos = useCallback(async () => {
     try {
-      const [res, statsRes] = await Promise.all([
+      const [res, statsRes, lblRes] = await Promise.all([
         api.listRepos({
           q: q.trim() || undefined,
           kind: kind === "all" ? undefined : kind,
           status: status === "all" ? undefined : status,
           origin: origin === "all" ? undefined : origin,
+          label: labelFilter === "all" ? undefined : labelFilter,
         }),
         api.getStorageStats(),
+        api.listLabels(),
       ]);
       setRepos(res.items ?? []);
       setStorageStats(statsRes);
+      setLabels(lblRes.items ?? []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load repositories");
     } finally {
       setLoading(false);
     }
-  }, [q, kind, status, origin]);
+  }, [q, kind, status, origin, labelFilter]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -86,19 +100,24 @@ export function LibraryPage() {
     }
   };
 
-  const hasFilters = q.trim() !== "" || kind !== "all" || status !== "all" || origin !== "all";
+  const hasFilters =
+    q.trim() !== "" ||
+    kind !== "all" ||
+    status !== "all" ||
+    origin !== "all" ||
+    labelFilter !== "all";
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Library</h1>
           <p className="text-sm text-zinc-400">
             Mirrored models and datasets stored locally and served over your Hugging Face endpoint.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => void loadRepos()}>
             <RefreshCw className="size-3.5" strokeWidth={1.75} />
             Refresh
@@ -113,18 +132,18 @@ export function LibraryPage() {
       </div>
 
       {/* Storage Breakdown & Client Endpoint Strip */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+      <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-12">
         <StorageBreakdownCard
           storage={storageStats?.storage}
           loading={loading}
-          className="lg:col-span-7"
+          className="min-w-0 lg:col-span-7"
         />
-        <EndpointCard publicUrl={storageStats?.public_url} className="lg:col-span-5" />
+        <EndpointCard publicUrl={storageStats?.public_url} className="min-w-0 lg:col-span-5" />
       </div>
 
       {/* Unboxed Filter Row */}
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_150px_170px_150px]">
-        <div className="relative">
+      <div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_135px_155px_140px_145px]">
+        <div className="relative min-w-0">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-zinc-500"
             strokeWidth={1.75}
@@ -174,6 +193,20 @@ export function LibraryPage() {
             <SelectItem value="pull_through">Pull-through</SelectItem>
           </SelectContent>
         </Select>
+
+        <Select value={labelFilter} onValueChange={setLabelFilter}>
+          <SelectTrigger>
+            <SelectValue placeholder="Label" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All labels</SelectItem>
+            {labels.map((lbl) => (
+              <SelectItem key={lbl.id} value={lbl.name}>
+                {lbl.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {error && (
@@ -197,7 +230,7 @@ export function LibraryPage() {
           <p className="mx-auto mt-1.5 max-w-md text-sm text-zinc-400">
             {hasFilters
               ? "Adjust or clear your active filters to view mirrored repositories."
-              : "Search Hugging Face in Explore to select GGUF quantizations, engram tables, or datasets to mirror locally."}
+              : "Search Hugging Face in Explore to select GGUF quantizations, Strata/Basalt packs, engram tables, or datasets to mirror locally."}
           </p>
           <div className="mt-5 flex items-center justify-center gap-2">
             {hasFilters ? (
@@ -210,6 +243,7 @@ export function LibraryPage() {
                   setKind("all");
                   setStatus("all");
                   setOrigin("all");
+                  setLabelFilter("all");
                 }}
               >
                 Clear filters
@@ -225,7 +259,7 @@ export function LibraryPage() {
           </div>
         </div>
       ) : (
-        <div className="border-t border-white/[0.08]">
+        <div className="min-w-0 border-t border-white/[0.08]">
           <Table>
             <TableHeader>
               <TableRow className="hover:bg-transparent">
@@ -240,22 +274,34 @@ export function LibraryPage() {
             </TableHeader>
             <TableBody>
               {repos.map((repo) => (
-                <TableRow key={repo.id}>
+                <TableRow
+                  key={repo.id}
+                  onClick={() => setLocation(`/library/${repo.id}`)}
+                  className="cursor-pointer"
+                >
                   <TableCell>
-                    <Link
-                      href={`/library/${repo.id}`}
-                      className="inline-flex items-center gap-2 hover:underline"
-                    >
-                      {repo.kind === "dataset" && (
-                        <Database className="size-3.5 shrink-0 text-zinc-500" strokeWidth={1.75} />
-                      )}
-                      <RepoName repoId={repo.repo_id} />
-                    </Link>
-                    {repo.last_error && (
-                      <p className="mt-0.5 max-w-md truncate font-mono text-[11px] text-[#ef4d4d]">
-                        {repo.last_error}
-                      </p>
-                    )}
+                    <div className="flex items-center gap-2.5">
+                      <ModelIcon repoId={repo.repo_id} kind={repo.kind} size="md" />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Link
+                            href={`/library/${repo.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="hover:underline"
+                          >
+                            <RepoName repoId={repo.repo_id} />
+                          </Link>
+                          {(repo.labels ?? []).map((lbl) => (
+                            <LabelBadge key={lbl.id} label={lbl} />
+                          ))}
+                        </div>
+                        {repo.last_error && (
+                          <p className="mt-0.5 max-w-sm truncate font-mono text-[11px] text-[#ef4d4d]">
+                            {repo.last_error}
+                          </p>
+                        )}
+                      </div>
+                    </div>
                   </TableCell>
                   <TableCell>
                     <StatusBadge status={repo.status} appearance="inline" />
@@ -282,21 +328,19 @@ export function LibraryPage() {
                     {repo.last_synced_at ? formatRelativeTime(repo.last_synced_at) : "Never"}
                   </TableCell>
                   <TableCell className="text-right">
-                    <div className="inline-flex items-center gap-1.5">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="xs"
-                        disabled={syncingId === repo.id || repo.status === "syncing"}
-                        onClick={() => void handleSyncNow(repo.id)}
-                      >
-                        <RefreshCw className="size-3" strokeWidth={1.75} />
-                        Sync
-                      </Button>
-                      <Button asChild variant="outline" size="xs">
-                        <Link href={`/library/${repo.id}`}>Open</Link>
-                      </Button>
-                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      disabled={syncingId === repo.id || repo.status === "syncing"}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleSyncNow(repo.id);
+                      }}
+                    >
+                      <RefreshCw className="size-3" strokeWidth={1.75} />
+                      Sync
+                    </Button>
                   </TableCell>
                 </TableRow>
               ))}

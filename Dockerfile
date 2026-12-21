@@ -10,6 +10,7 @@ RUN bun run typecheck && bun run build
 FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
+ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -17,7 +18,7 @@ COPY cmd/ ./cmd/
 COPY internal/ ./internal/
 RUN rm -rf ./internal/web/dist
 COPY --from=web-builder /src/web/dist/ ./internal/web/dist/
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/deepwell ./cmd/deepwell
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o /out/deepwell ./cmd/deepwell
 
 FROM alpine:3.21
 LABEL org.opencontainers.image.source="https://github.com/m41denx/deepwell" \

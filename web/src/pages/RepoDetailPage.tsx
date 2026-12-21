@@ -10,6 +10,7 @@ import {
   RotateCcw,
   Search,
   ShieldAlert,
+  Tag,
   Terminal,
   Trash2,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import {
   api,
   resolveFileDownloadURL,
   type DryRunResult,
+  type Label as RepoLabel,
   type RepoDetailResponse,
   type SelectionSpec,
 } from "@/lib/api";
@@ -26,9 +28,12 @@ import {
   scheduleLabel,
   shortSHA,
 } from "@/lib/format";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { parseSelectionJSON } from "@/lib/selection";
 import { useSSE } from "@/lib/sse";
 import { FileSelector } from "@/components/FileSelector";
+import { LabelBadge } from "@/components/LabelBadge";
+import { ModelIcon } from "@/components/ModelIcon";
 import { ReadmeRenderer } from "@/components/ReadmeRenderer";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -37,6 +42,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Select,
   SelectContent,
@@ -63,9 +69,13 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
   const { lastJobEventAt } = useSSE();
 
   const [detail, setDetail] = useState<RepoDetailResponse | null>(null);
+  const [allLabels, setAllLabels] = useState<RepoLabel[]>([]);
+  const [savingLabels, setSavingLabels] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useDocumentTitle(detail ? `${detail.repo.repo_id} — Library` : "Library");
 
   const [activeTab, setActiveTab] = useState("overview");
   const [useModalOpen, setUseModalOpen] = useState(false);
@@ -96,8 +106,9 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
 
   const loadDetail = useCallback(async () => {
     try {
-      const res = await api.getRepo(id);
+      const [res, lblRes] = await Promise.all([api.getRepo(id), api.listLabels()]);
       setDetail(res);
+      setAllLabels(lblRes.items ?? []);
       setSelection(parseSelectionJSON(res.repo.selection_json, res.classified));
       setScheduleCron(res.repo.schedule_cron ?? "");
       setSyncEnabled(res.repo.sync_enabled);
@@ -109,6 +120,24 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
       setLoading(false);
     }
   }, [id]);
+
+  const handleToggleRepoLabel = async (labelId: number) => {
+    if (!detail) return;
+    setSavingLabels(true);
+    setError(null);
+    try {
+      const currentIds = (detail.repo.labels ?? []).map((l) => l.id);
+      const nextIds = currentIds.includes(labelId)
+        ? currentIds.filter((x) => x !== labelId)
+        : [...currentIds, labelId];
+      const res = await api.setRepoLabels(detail.repo.id, nextIds);
+      setDetail((prev) => (prev ? { ...prev, repo: res.repo } : prev));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to update labels");
+    } finally {
+      setSavingLabels(false);
+    }
+  };
 
   useEffect(() => {
     void loadDetail();
@@ -283,7 +312,7 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
   const presentCount = detail.files.filter((f) => f.state === "present").length;
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       {/* Unboxed Architectural Header */}
       <div className="flex flex-col gap-4 border-b border-white/[0.08] pb-6 lg:flex-row lg:items-end lg:justify-between">
         <div className="min-w-0 space-y-2.5">
@@ -302,9 +331,60 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
             )}
           </div>
 
-          <h1 className="min-w-0">
-            <RepoName repoId={repo.repo_id} size="lg" className="flex-wrap" />
-          </h1>
+          <div className="flex items-center gap-3">
+            <ModelIcon repoId={repo.repo_id} kind={repo.kind} size="lg" />
+            <h1 className="min-w-0">
+              <RepoName repoId={repo.repo_id} size="lg" className="flex-wrap" />
+            </h1>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(repo.labels ?? []).map((lbl) => (
+              <LabelBadge key={lbl.id} label={lbl} />
+            ))}
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" variant="ghost" size="xs" className="h-6 gap-1 px-2 text-[11px] text-zinc-400">
+                  <Tag className="size-3" strokeWidth={1.75} />
+                  {(repo.labels?.length ?? 0) > 0 ? "Edit labels" : "Add label"}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-60 p-3">
+                <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                  <span className="text-xs font-medium text-zinc-200">Assign labels</span>
+                  <Link href="/settings" className="text-[11px] text-zinc-400 hover:text-zinc-100">
+                    Manage
+                  </Link>
+                </div>
+                {allLabels.length === 0 ? (
+                  <p className="pt-2.5 text-xs text-zinc-500">
+                    No labels defined yet. Create labels in Settings → Labels.
+                  </p>
+                ) : (
+                  <div className="mt-2 space-y-1.5">
+                    {allLabels.map((lbl) => {
+                      const assigned = (repo.labels ?? []).some((x) => x.id === lbl.id);
+                      return (
+                        <label
+                          key={lbl.id}
+                          className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-1.5 py-1 hover:bg-white/[0.04]"
+                        >
+                          <span className="flex items-center gap-2">
+                            <Checkbox
+                              checked={assigned}
+                              disabled={savingLabels}
+                              onCheckedChange={() => void handleToggleRepoLabel(lbl.id)}
+                            />
+                            <LabelBadge label={lbl} />
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </PopoverContent>
+            </Popover>
+          </div>
 
           <div className="flex flex-wrap items-center gap-5 text-xs text-zinc-400 tabular-nums">
             <span>
@@ -432,7 +512,7 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
             <div>
               <h2 className="text-sm font-medium text-zinc-100">Client commands</h2>
               <p className="text-xs text-zinc-400">
-                Pre-filled with your Deepwell endpoint and mirrored files.
+                Pre-filled with your DeepWell endpoint and mirrored files.
               </p>
             </div>
             <UseModelPanel repo={repo} files={detail.files} publicUrl={detail.public_url} />
@@ -650,7 +730,7 @@ export function RepoDetailPage({ id }: RepoDetailPageProps) {
               <h2 className="text-sm font-medium text-[#ef4d4d]">Delete repository</h2>
               <p className="text-xs text-zinc-400">
                 Type <span className="font-mono text-zinc-200">{repo.repo_id}</span> to confirm
-                removing this mirror from Deepwell.
+                removing this mirror from DeepWell.
               </p>
             </div>
 

@@ -22,9 +22,16 @@ const defaultSSEState: SSEState = {
   lastJobEventAt: 0,
 };
 
+const EXCLUDED_ACTIVITY_EVENTS = new Set([
+  "settings.updated",
+  "mirror.sync_started",
+  "mirror.job_paused",
+  "mirror.job_resumed",
+]);
+
 export function isOperationalActivityEvent(eventType: string | undefined): boolean {
   if (!eventType) return false;
-  return !eventType.startsWith("auth.") && eventType !== "settings.updated";
+  return !eventType.startsWith("auth.") && !EXCLUDED_ACTIVITY_EVENTS.has(eventType);
 }
 
 const SSEContext = createContext<SSEState>(defaultSSEState);

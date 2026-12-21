@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils";
 
 const Table = React.forwardRef<HTMLTableElement, React.HTMLAttributes<HTMLTableElement>>(
   ({ className, ...props }, ref) => (
-    <div className="relative w-full overflow-x-auto">
+    <div className="relative w-full max-w-full overflow-x-auto overscroll-x-contain">
       <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
     </div>
   ),
@@ -55,7 +55,7 @@ const TableHead = React.forwardRef<
   <th
     ref={ref}
     className={cn(
-      "h-9 px-3 text-left align-middle text-xs font-medium text-zinc-500 first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
+      "h-9 px-3 text-left align-middle text-xs font-medium whitespace-nowrap text-zinc-500 first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
       className,
     )}
     {...props}
@@ -70,7 +70,7 @@ const TableCell = React.forwardRef<
   <td
     ref={ref}
     className={cn(
-      "px-3 py-3 align-middle text-sm first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
+      "px-3 py-3 align-middle text-sm whitespace-nowrap first:pl-0 last:pr-0 [&:has([role=checkbox])]:pr-0",
       className,
     )}
     {...props}

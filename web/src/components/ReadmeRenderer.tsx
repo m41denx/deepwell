@@ -15,10 +15,10 @@ interface ReadmeRendererProps {
 }
 
 const proseClass = cn(
-  "max-w-none text-sm leading-relaxed text-zinc-300 break-words",
+  "min-w-0 max-w-full overflow-hidden text-sm leading-relaxed text-zinc-300 break-words [overflow-wrap:anywhere]",
   // Inline-block images keep badge/shield strips on a single line while standalone images stay block inside <p>.
   "[&_a]:text-zinc-100 [&_a]:underline [&_a]:decoration-white/30 [&_a]:underline-offset-4 [&_a:hover]:decoration-white",
-  "[&_img]:inline-block [&_img]:max-w-full [&_img]:align-middle [&_img]:rounded-lg",
+  "[&_img]:inline-block [&_img]:max-w-full [&_img]:h-auto [&_img]:align-middle [&_img]:rounded-lg",
   "[&_h1]:mt-6 [&_h1]:mb-3 [&_h1]:border-b [&_h1]:border-white/[0.08] [&_h1]:pb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:text-zinc-50 [&_h1:first-child]:mt-0",
   "[&_h2]:mt-6 [&_h2]:mb-2.5 [&_h2]:border-b [&_h2]:border-white/[0.07] [&_h2]:pb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-zinc-100 [&_h2:first-child]:mt-0",
   "[&_h3]:mt-5 [&_h3]:mb-2 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-zinc-100",
@@ -30,8 +30,8 @@ const proseClass = cn(
   "[&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-white/20 [&_blockquote]:pl-4 [&_blockquote]:text-zinc-400",
   "[&_hr]:my-5 [&_hr]:border-white/[0.08]",
   "[&_code]:rounded [&_code]:border [&_code]:border-white/[0.07] [&_code]:bg-white/[0.05] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] [&_code]:text-zinc-200",
-  "[&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-white/[0.08] [&_pre]:bg-[#0c0c0f] [&_pre]:p-4",
-  "[&_pre_code]:rounded-none [&_pre_code]:border-0 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[12.5px] [&_pre_code]:leading-relaxed [&_pre_code]:text-zinc-200",
+  "[&_pre]:my-3 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_pre]:overscroll-x-contain [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-white/[0.08] [&_pre]:bg-[#0c0c0f] [&_pre]:p-4",
+  "[&_pre_code]:rounded-none [&_pre_code]:border-0 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:text-[12.5px] [&_pre_code]:leading-relaxed [&_pre_code]:whitespace-pre [&_pre_code]:text-zinc-200",
 );
 
 // Hugging Face READMEs frequently mix GFM with raw HTML (<img>, <details>/<summary>,
@@ -115,17 +115,17 @@ export function ReadmeRenderer({
         </summary>
       ),
       table: ({ children }) => (
-        <div className="my-3 max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-white/10">
+        <div className="my-3 w-full max-w-full overflow-x-auto overscroll-x-contain rounded-lg border border-white/10">
           <table className="w-full border-collapse text-xs">{children}</table>
         </div>
       ),
       th: ({ children }) => (
-        <th className="border-b border-r border-white/[0.08] bg-white/[0.04] px-3 py-2 text-left font-medium text-zinc-200 last:border-r-0">
+        <th className="border-b border-r border-white/[0.08] bg-white/[0.04] px-3 py-2 text-left font-medium whitespace-nowrap text-zinc-200 last:border-r-0">
           {children}
         </th>
       ),
       td: ({ children }) => (
-        <td className="border-b border-r border-white/[0.06] px-3 py-2 text-left text-zinc-300 last:border-r-0">
+        <td className="border-b border-r border-white/[0.06] px-3 py-2 text-left whitespace-nowrap text-zinc-300 last:border-r-0">
           {children}
         </td>
       ),
@@ -135,7 +135,7 @@ export function ReadmeRenderer({
   );
 
   return (
-    <div className={cn("space-y-3", className)}>
+    <div className={cn("min-w-0 max-w-full space-y-3", className)}>
       {showModeToggle && (
         <div className="flex items-center justify-end">
           <div className="inline-flex rounded-lg border border-white/10 bg-white/[0.03] p-0.5 text-xs">
@@ -168,11 +168,11 @@ export function ReadmeRenderer({
       )}
 
       {mode === "raw" ? (
-        <pre className="max-h-[600px] overflow-auto rounded-xl border border-white/[0.08] bg-[#0c0c0f] p-5 font-mono text-xs leading-relaxed whitespace-pre-wrap text-zinc-300">
+        <pre className="max-h-[600px] w-full max-w-full overflow-auto rounded-xl border border-white/[0.08] bg-[#0c0c0f] p-5 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap text-zinc-300">
           {content}
         </pre>
       ) : (
-        <div className={cn("rounded-xl border border-white/[0.08] bg-[#0b0b0e]/70 p-6", proseClass)}>
+        <div className={cn("min-w-0 max-w-full rounded-xl border border-white/[0.08] bg-[#0b0b0e]/70 p-6", proseClass)}>
           <ReactMarkdown
             remarkPlugins={[remarkGfm]}
             rehypePlugins={[rehypeRaw, [rehypeSanitize, sanitizeSchema]]}

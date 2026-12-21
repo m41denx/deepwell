@@ -5,6 +5,7 @@ import {
   HardDrive,
   Plus,
   Save,
+  Tag,
   Trash2,
   Wifi,
 } from "lucide-react";
@@ -12,10 +13,15 @@ import {
   api,
   type APIToken,
   type GCResult,
+  type GlobalSyncPolicy,
+  type Label as RepoLabel,
   type SettingsResponse,
   type TestUpstreamResponse,
 } from "@/lib/api";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
+import { useDocumentTitle } from "@/hooks/useDocumentTitle";
+import { cn } from "@/lib/utils";
+import { LABEL_COLORS, LabelBadge } from "@/components/LabelBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,10 +46,38 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const GB = 1024 * 1024 * 1024;
 
+const CRON_PRESETS = [
+  { value: "__disabled__", cron: "", label: "Disabled (manual only)" },
+  { value: "0 */6 * * *", cron: "0 */6 * * *", label: "Every 6 hours" },
+  { value: "0 */12 * * *", cron: "0 */12 * * *", label: "Every 12 hours" },
+  { value: "0 3 * * *", cron: "0 3 * * *", label: "Daily at 03:00" },
+  { value: "0 3 * * 0", cron: "0 3 * * 0", label: "Weekly (Sunday 03:00)" },
+] as const;
+
+const CRON_CUSTOM = "__custom__";
+
+const SUGGESTED_LABELS = [
+  { name: "edge", color: "cyan", description: "Small models suited for edge or local laptops" },
+  { name: "cyber", color: "purple", description: "Security, pentesting, and CTF models" },
+  { name: "uncensored", color: "red", description: "Abliterated or uncensored weights" },
+  { name: "coding", color: "blue", description: "Code generation and agentic models" },
+  { name: "production", color: "green", description: "Verified weights approved for production" },
+] as const;
+
+function cronPresetFor(cron: string): string {
+  const trimmed = cron.trim();
+  if (!trimmed) return "__disabled__";
+  const hit = CRON_PRESETS.find((p) => p.cron === trimmed);
+  return hit ? hit.value : CRON_CUSTOM;
+}
+
 export function SettingsPage() {
+  useDocumentTitle("Settings");
+
   const [activeTab, setActiveTab] = useState("upstream");
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [tokens, setTokens] = useState<APIToken[]>([]);
+  const [labels, setLabels] = useState<RepoLabel[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
@@ -61,8 +95,12 @@ export function SettingsPage() {
   const [allowAnonPullThrough, setAllowAnonPullThrough] = useState(false);
 
   const [allowAnonHFRead, setAllowAnonHFRead] = useState(true);
+  const [globalSyncPolicy, setGlobalSyncPolicy] = useState<GlobalSyncPolicy>("per_repo");
   const [defaultSchedule, setDefaultSchedule] = useState("0 3 * * 0");
-  const [maxConcurrent, setMaxConcurrent] = useState("3");
+  const [cronPreset, setCronPreset] = useState<string>("0 3 * * 0");
+  const [maxConcurrentJobs, setMaxConcurrentJobs] = useState("1");
+  const [maxParallelThreads, setMaxParallelThreads] = useState("1");
+  const [speedLimitMBPS, setSpeedLimitMBPS] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [testingUpstream, setTestingUpstream] = useState(false);
@@ -70,6 +108,12 @@ export function SettingsPage() {
 
   const [runningGC, setRunningGC] = useState(false);
   const [gcResult, setGcResult] = useState<GCResult | null>(null);
+
+  const [newLabelName, setNewLabelName] = useState("");
+  const [newLabelColor, setNewLabelColor] = useState("blue");
+  const [newLabelDesc, setNewLabelDesc] = useState("");
+  const [creatingLabel, setCreatingLabel] = useState(false);
+  const [deletingLabelId, setDeletingLabelId] = useState<number | null>(null);
 
   const [newTokenName, setNewTokenName] = useState("");
   const [newTokenScope, setNewTokenScope] = useState<"read" | "admin">("read");
@@ -100,15 +144,24 @@ export function SettingsPage() {
     );
     setAllowAnonPullThrough(s.allow_anonymous_pull_through);
     setAllowAnonHFRead(s.allow_anonymous_hf_read);
-    setDefaultSchedule(s.default_sync_schedule);
-    setMaxConcurrent(String(s.max_concurrent_downloads));
+    setGlobalSyncPolicy(s.global_sync_policy || "per_repo");
+    setDefaultSchedule(s.default_sync_schedule || "");
+    setCronPreset(cronPresetFor(s.default_sync_schedule || ""));
+    setMaxConcurrentJobs(String(s.max_concurrent_jobs || 1));
+    setMaxParallelThreads(String(s.max_parallel_threads || s.max_concurrent_downloads || 1));
+    setSpeedLimitMBPS(s.download_speed_limit_mbps > 0 ? String(s.download_speed_limit_mbps) : "");
   };
 
   const loadAll = useCallback(async () => {
     try {
-      const [s, t] = await Promise.all([api.getSettings(), api.listTokens()]);
+      const [s, t, lblRes] = await Promise.all([
+        api.getSettings(),
+        api.listTokens(),
+        api.listLabels(),
+      ]);
       hydrateForm(s);
       setTokens(t);
+      setLabels(lblRes.items ?? []);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load settings");
@@ -120,6 +173,17 @@ export function SettingsPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  const handleCronPresetChange = (val: string) => {
+    setCronPreset(val);
+    if (val === "__disabled__") {
+      setDefaultSchedule("");
+    } else if (val === CRON_CUSTOM) {
+      setDefaultSchedule((prev) => prev.trim() || "0 3 * * 0");
+    } else {
+      setDefaultSchedule(val);
+    }
+  };
 
   const handleSaveSettings = async (e?: FormEvent) => {
     e?.preventDefault();
@@ -142,6 +206,13 @@ export function SettingsPage() {
           ? Math.round(Number(maxTotalGB) * GB)
           : 0;
 
+      const jobsCap = Math.max(1, Number(maxConcurrentJobs) || 1);
+      const threadsCap = Math.max(1, Number(maxParallelThreads) || 1);
+      const speedCap =
+        speedLimitMBPS.trim() !== "" && Number(speedLimitMBPS) > 0
+          ? Number(speedLimitMBPS)
+          : 0;
+
       const patch: Parameters<typeof api.updateSettings>[0] = {
         upstream_url: upstreamUrl.trim(),
         pull_through_enabled: pullThroughEnabled,
@@ -152,8 +223,12 @@ export function SettingsPage() {
         pull_through_max_total_bytes: maxTotalBytes,
         allow_anonymous_hf_read: allowAnonHFRead,
         allow_anonymous_pull_through: allowAnonPullThrough,
-        default_sync_schedule: defaultSchedule.trim(),
-        max_concurrent_downloads: Math.max(1, Number(maxConcurrent) || 1),
+        global_sync_policy: globalSyncPolicy,
+        default_sync_schedule: cronPreset === "__disabled__" ? "" : defaultSchedule.trim(),
+        max_concurrent_jobs: jobsCap,
+        max_parallel_threads: threadsCap,
+        max_concurrent_downloads: threadsCap,
+        download_speed_limit_mbps: speedCap,
       };
 
       if (clearHFToken) {
@@ -201,6 +276,46 @@ export function SettingsPage() {
     }
   };
 
+  const handleCreateLabel = async (
+    e?: FormEvent,
+    preset?: { name: string; color: string; description: string },
+  ) => {
+    e?.preventDefault();
+    const name = (preset ? preset.name : newLabelName).trim();
+    if (!name) return;
+    setCreatingLabel(true);
+    setError(null);
+    try {
+      const res = await api.createLabel({
+        name,
+        color: preset ? preset.color : newLabelColor,
+        description: preset ? preset.description : newLabelDesc.trim(),
+      });
+      setLabels((prev) => [...prev, res.label].sort((a, b) => a.name.localeCompare(b.name)));
+      if (!preset) {
+        setNewLabelName("");
+        setNewLabelDesc("");
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create label");
+    } finally {
+      setCreatingLabel(false);
+    }
+  };
+
+  const handleDeleteLabel = async (id: number) => {
+    setDeletingLabelId(id);
+    setError(null);
+    try {
+      await api.deleteLabel(id);
+      setLabels((prev) => prev.filter((l) => l.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete label");
+    } finally {
+      setDeletingLabelId(null);
+    }
+  };
+
   const handleCreateToken = async (e: FormEvent) => {
     e.preventDefault();
     if (!newTokenName.trim()) return;
@@ -245,13 +360,18 @@ export function SettingsPage() {
     );
   }
 
+  const existingLabelNames = new Set(labels.map((l) => l.name.toLowerCase()));
+  const missingSuggestions = SUGGESTED_LABELS.filter(
+    (s) => !existingLabelNames.has(s.name.toLowerCase()),
+  );
+
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-6">
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-50">Settings</h1>
         <p className="text-sm text-zinc-400">
-          Configure upstream hub access, pull-through caching, storage cleanup, and client API
-          tokens.
+          Configure upstream hub access, download concurrency, bandwidth caps, model labels, and
+          API tokens.
         </p>
       </div>
 
@@ -271,6 +391,7 @@ export function SettingsPage() {
           <TabsTrigger value="upstream">Upstream</TabsTrigger>
           <TabsTrigger value="pullthrough">Pull-Through</TabsTrigger>
           <TabsTrigger value="sync">Sync &amp; Access</TabsTrigger>
+          <TabsTrigger value="labels">Labels ({labels.length})</TabsTrigger>
           <TabsTrigger value="storage">Storage</TabsTrigger>
           <TabsTrigger value="tokens">API Tokens ({tokens.length})</TabsTrigger>
         </TabsList>
@@ -501,37 +622,130 @@ export function SettingsPage() {
           <form onSubmit={handleSaveSettings} className="glass divide-y divide-white/[0.08] rounded-2xl">
             <div className="space-y-5 p-6">
               <div className="space-y-1">
-                <h2 className="text-sm font-medium text-zinc-100">Sync defaults</h2>
+                <h2 className="text-sm font-medium text-zinc-100">Sync schedule policy</h2>
                 <p className="text-xs text-zinc-400">
-                  Default refresh cadence and worker concurrency applied to mirrored repositories.
+                  Control whether repositories auto-refresh on schedule or stay strictly manual.
                 </p>
               </div>
 
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label htmlFor="set-cron" className="text-xs text-zinc-300">
-                    Default cron schedule
-                  </Label>
-                  <Input
-                    id="set-cron"
-                    value={defaultSchedule}
-                    onChange={(e) => setDefaultSchedule(e.target.value)}
-                    className="font-mono text-[13px]"
-                  />
+                  <Label className="text-xs text-zinc-300">Global sync policy</Label>
+                  <Select
+                    value={globalSyncPolicy}
+                    onValueChange={(v) => setGlobalSyncPolicy(v as GlobalSyncPolicy)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="per_repo">Per-repository schedule</SelectItem>
+                      <SelectItem value="manual_only">Always manual (disable scheduled syncs)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-zinc-500">
+                    {globalSyncPolicy === "manual_only"
+                      ? "All automatic cron jobs are paused globally; syncs only run when you trigger them."
+                      : "Repositories with sync enabled use their own schedule or the default below."}
+                  </p>
                 </div>
+
                 <div className="space-y-1.5">
-                  <Label htmlFor="set-conc" className="text-xs text-zinc-300">
-                    Max concurrent downloads
+                  <Label className="text-xs text-zinc-300">Default refresh cadence</Label>
+                  <Select
+                    value={cronPreset}
+                    onValueChange={handleCronPresetChange}
+                    disabled={globalSyncPolicy === "manual_only"}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {CRON_PRESETS.map((p) => (
+                        <SelectItem key={p.value} value={p.value}>
+                          {p.label}
+                        </SelectItem>
+                      ))}
+                      <SelectItem value={CRON_CUSTOM}>Custom cron expression…</SelectItem>
+                    </SelectContent>
+                  </Select>
+
+                  {cronPreset === CRON_CUSTOM && globalSyncPolicy !== "manual_only" && (
+                    <Input
+                      id="set-cron"
+                      value={defaultSchedule}
+                      onChange={(e) => setDefaultSchedule(e.target.value)}
+                      placeholder="0 3 * * 0"
+                      className="mt-2 font-mono text-[13px]"
+                    />
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-5 p-6">
+              <div className="space-y-1">
+                <h2 className="text-sm font-medium text-zinc-100">Download queue &amp; bandwidth</h2>
+                <p className="text-xs text-zinc-400">
+                  Keep both limits at 1 to download models and quants strictly one-by-one without
+                  thrashing disk or network.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-jobs-conc" className="text-xs text-zinc-300">
+                    Parallel model downloads
                   </Label>
                   <Input
-                    id="set-conc"
+                    id="set-jobs-conc"
+                    type="number"
+                    min={1}
+                    max={8}
+                    value={maxConcurrentJobs}
+                    onChange={(e) => setMaxConcurrentJobs(e.target.value)}
+                    className="tabular-nums"
+                  />
+                  <p className="text-[11px] text-zinc-500">
+                    Active repository jobs at once (1 = consecutive queue).
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-threads-conc" className="text-xs text-zinc-300">
+                    Max parallel threads
+                  </Label>
+                  <Input
+                    id="set-threads-conc"
                     type="number"
                     min={1}
                     max={16}
-                    value={maxConcurrent}
-                    onChange={(e) => setMaxConcurrent(e.target.value)}
+                    value={maxParallelThreads}
+                    onChange={(e) => setMaxParallelThreads(e.target.value)}
                     className="tabular-nums"
                   />
+                  <p className="text-[11px] text-zinc-500">
+                    Absolute cap across all files and shards globally.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="set-speed-cap" className="text-xs text-zinc-300">
+                    Speed cap (MB/s)
+                  </Label>
+                  <Input
+                    id="set-speed-cap"
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={speedLimitMBPS}
+                    onChange={(e) => setSpeedLimitMBPS(e.target.value)}
+                    placeholder="Unlimited"
+                    className="tabular-nums"
+                  />
+                  <p className="text-[11px] text-zinc-500">
+                    Global bandwidth ceiling (0 or blank = unlimited).
+                  </p>
                 </div>
               </div>
             </div>
@@ -558,7 +772,122 @@ export function SettingsPage() {
           </form>
         </TabsContent>
 
-        {/* 4. Storage Tab */}
+        {/* 4. Labels Tab */}
+        <TabsContent value="labels" className="space-y-6">
+          <div className="glass rounded-2xl p-6 space-y-5">
+            <div className="space-y-1">
+              <h2 className="flex items-center gap-2 text-sm font-medium text-zinc-100">
+                <Tag className="size-4 text-zinc-400" strokeWidth={1.75} />
+                Model labels
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Create custom labels like <span className="font-mono text-zinc-200">edge</span>,{" "}
+                <span className="font-mono text-zinc-200">cyber</span>, or{" "}
+                <span className="font-mono text-zinc-200">uncensored</span> to organize and filter
+                your Library.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handleCreateLabel(e)} className="space-y-3">
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Input
+                  value={newLabelName}
+                  onChange={(e) => setNewLabelName(e.target.value)}
+                  placeholder="Label name (e.g. uncensored)"
+                  className="sm:w-52"
+                />
+                <Input
+                  value={newLabelDesc}
+                  onChange={(e) => setNewLabelDesc(e.target.value)}
+                  placeholder="Optional description"
+                  className="flex-1"
+                />
+                <Button type="submit" disabled={creatingLabel || !newLabelName.trim()}>
+                  <Plus className="size-3.5" strokeWidth={2} />
+                  Create
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-zinc-500">Color:</span>
+                {LABEL_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setNewLabelColor(c.id)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition-colors",
+                      newLabelColor === c.id
+                        ? "border-white/40 bg-white/10 text-zinc-100"
+                        : "border-white/10 bg-white/[0.02] text-zinc-400 hover:text-zinc-200",
+                    )}
+                  >
+                    <span className={cn("size-2 rounded-full", c.dot)} />
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+            </form>
+
+            {missingSuggestions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-4">
+                <span className="text-xs text-zinc-500">Quick add:</span>
+                {missingSuggestions.map((preset) => (
+                  <button
+                    key={preset.name}
+                    type="button"
+                    disabled={creatingLabel}
+                    onClick={() => void handleCreateLabel(undefined, preset)}
+                    className="matte inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] text-zinc-300 transition-colors hover:text-white"
+                  >
+                    <Plus className="size-2.5" strokeWidth={2} />
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {labels.length > 0 && (
+            <div className="border-t border-white/[0.08]">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Label</TableHead>
+                    <TableHead>Description</TableHead>
+                    <TableHead className="text-right">Action</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {labels.map((lbl) => (
+                    <TableRow key={lbl.id}>
+                      <TableCell>
+                        <LabelBadge label={lbl} />
+                      </TableCell>
+                      <TableCell className="text-xs text-zinc-400">
+                        {lbl.description || "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="xs"
+                          disabled={deletingLabelId === lbl.id}
+                          onClick={() => void handleDeleteLabel(lbl.id)}
+                        >
+                          <Trash2 className="size-3" strokeWidth={1.75} />
+                          Delete
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </TabsContent>
+
+        {/* 5. Storage Tab */}
         <TabsContent value="storage">
           <div className="glass divide-y divide-white/[0.08] rounded-2xl">
             <div className="flex flex-wrap items-center justify-between gap-4 p-6">
@@ -603,7 +932,7 @@ export function SettingsPage() {
           </div>
         </TabsContent>
 
-        {/* 5. API Tokens Tab */}
+        {/* 6. API Tokens Tab */}
         <TabsContent value="tokens" className="space-y-6">
           <div className="glass rounded-2xl p-6 space-y-4">
             <div className="space-y-1">
