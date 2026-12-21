@@ -17,8 +17,10 @@ Deepwell keeps archival, takedown-proof copies of Hugging Face repositories on y
 ### Docker Compose
 
 ```bash
-docker compose up -d --build
+docker compose up -d
 ```
+
+To update to the latest published image: `docker compose pull && docker compose up -d`.
 
 Open `http://localhost:8080`, create your administrator account on `/setup`, and start exploring Hugging Face.
 

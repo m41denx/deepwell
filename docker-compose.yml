@@ -1,7 +1,6 @@
 services:
   deepwell:
-    build: .
-    image: deepwell:latest
+    image: ghcr.io/m41denx/deepwell:latest
     container_name: deepwell
     restart: unless-stopped
     ports:
