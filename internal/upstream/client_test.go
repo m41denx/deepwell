@@ -1013,4 +1013,48 @@ func TestSearchSortNormalizationAndExpand(t *testing.T) {
 	}
 }
 
+func TestSearchNumParametersFilterAndDecoding(t *testing.T) {
+	var gotNumParams string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotNumParams = r.URL.Query().Get("num_parameters")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `[
+			{
+				"id": "unsloth/Qwen4-35B-A3B-GGUF",
+				"downloads": 1000,
+				"gguf": {"total": 35100000000}
+			},
+			{
+				"id": "org/Some-70B-Safetensors",
+				"downloads": 500,
+				"safetensors": {"total": 70600000000}
+			}
+		]`)
+	}))
+	defer srv.Close()
+
+	client := NewHTTPClient(Options{ConfigProvider: StaticConfig(srv.URL, "")})
+	items, err := client.Search(context.Background(), SearchQuery{
+		Kind:          KindModel,
+		Filter:        "gguf",
+		NumParameters: "min:15B,max:100B",
+		Limit:         10,
+	})
+	if err != nil {
+		t.Fatalf("Search error: %v", err)
+	}
+	if gotNumParams != "min:15B,max:100B" {
+		t.Fatalf("num_parameters = %q, want %q", gotNumParams, "min:15B,max:100B")
+	}
+	if len(items) != 2 {
+		t.Fatalf("got %d items, want 2", len(items))
+	}
+	if items[0].NumParameters != 35100000000 {
+		t.Fatalf("items[0].NumParameters = %d, want 35100000000", items[0].NumParameters)
+	}
+	if items[1].NumParameters != 70600000000 {
+		t.Fatalf("items[1].NumParameters = %d, want 70600000000", items[1].NumParameters)
+	}
+}
+
 

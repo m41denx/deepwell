@@ -199,6 +199,11 @@ func (c *HTTPClient) Search(ctx context.Context, q SearchQuery) ([]RemoteRepo, e
 	if filter := strings.TrimSpace(q.Filter); filter != "" {
 		params.Set("filter", filter)
 	}
+	if kind == KindModel {
+		if numParams := strings.TrimSpace(q.NumParameters); numParams != "" {
+			params.Set("num_parameters", numParams)
+		}
+	}
 	if sortBy := normalizeSearchSort(q.Sort); sortBy != "" {
 		params.Set("sort", sortBy)
 		params.Set("direction", "-1")
@@ -241,18 +246,25 @@ func (c *HTTPClient) Search(ctx context.Context, q SearchQuery) ([]RemoteRepo, e
 		if tags == nil {
 			tags = []string{}
 		}
+		var numParams int64
+		if item.GGUF != nil && item.GGUF.Total > 0 {
+			numParams = item.GGUF.Total
+		} else if item.Safetensors != nil && item.Safetensors.Total > 0 {
+			numParams = item.Safetensors.Total
+		}
 		results = append(results, RemoteRepo{
-			ID:           id,
-			Kind:         kind,
-			Author:       author,
-			Likes:        item.Likes,
-			Downloads:    item.Downloads,
-			PipelineTag:  item.PipelineTag,
-			Tags:         tags,
-			LastModified: item.LastModified,
-			Private:      item.Private,
-			Gated:        bool(item.Gated),
-			License:      extractLicense(item.License, item.CardData, item.Tags),
+			ID:            id,
+			Kind:          kind,
+			Author:        author,
+			Likes:         item.Likes,
+			Downloads:     item.Downloads,
+			PipelineTag:   item.PipelineTag,
+			Tags:          tags,
+			LastModified:  item.LastModified,
+			Private:       item.Private,
+			Gated:         bool(item.Gated),
+			License:       extractLicense(item.License, item.CardData, item.Tags),
+			NumParameters: numParams,
 		})
 	}
 	return results, nil
@@ -282,7 +294,7 @@ func normalizeSearchSort(raw string) string {
 func searchExpandFields(kind RepoKind) []string {
 	fields := []string{"author", "downloads", "likes", "lastModified", "gated", "private", "tags"}
 	if kind == KindModel {
-		fields = append(fields, "pipeline_tag")
+		fields = append(fields, "pipeline_tag", "gguf", "safetensors")
 	}
 	return fields
 }
@@ -1007,19 +1019,25 @@ func (s *stallTimeoutReadCloser) Close() error {
 	return s.closeErr
 }
 
+type hfParamSummary struct {
+	Total int64 `json:"total"`
+}
+
 type hfSearchItem struct {
-	ID           string         `json:"id"`
-	ModelID      string         `json:"modelId"`
-	Author       string         `json:"author"`
-	Likes        int            `json:"likes"`
-	Downloads    int            `json:"downloads"`
-	PipelineTag  string         `json:"pipeline_tag"`
-	Tags         []string       `json:"tags"`
-	LastModified string         `json:"lastModified"`
-	Private      bool           `json:"private"`
-	Gated        gatedFlag      `json:"gated"`
-	License      string         `json:"license"`
-	CardData     map[string]any `json:"cardData"`
+	ID           string          `json:"id"`
+	ModelID      string          `json:"modelId"`
+	Author       string          `json:"author"`
+	Likes        int             `json:"likes"`
+	Downloads    int             `json:"downloads"`
+	PipelineTag  string          `json:"pipeline_tag"`
+	Tags         []string        `json:"tags"`
+	LastModified string          `json:"lastModified"`
+	Private      bool            `json:"private"`
+	Gated        gatedFlag       `json:"gated"`
+	License      string          `json:"license"`
+	CardData     map[string]any  `json:"cardData"`
+	GGUF         *hfParamSummary `json:"gguf"`
+	Safetensors  *hfParamSummary `json:"safetensors"`
 }
 
 type hfRepoInfoPayload struct {

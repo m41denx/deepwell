@@ -3,9 +3,7 @@ import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
   ArrowUpRight,
-  Check,
   Compass,
-  Copy,
   Database,
   RefreshCw,
   Search,
@@ -29,6 +27,7 @@ import {
 import { useSSE } from "@/lib/sse";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
+import { StorageBreakdownCard } from "@/components/StorageBreakdownCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,7 +43,6 @@ export function DashboardPage() {
   const [cancelingId, setCancelingId] = useState<number | null>(null);
 
   const [quickInput, setQuickInput] = useState("");
-  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -116,18 +114,6 @@ export function DashboardPage() {
       return;
     }
     setLocation("/explore");
-  };
-
-  const endpointUrl = typeof window !== "undefined" ? window.location.origin : "";
-
-  const handleCopyEndpoint = async () => {
-    try {
-      await navigator.clipboard.writeText(`export HF_ENDPOINT=${endpointUrl}`);
-      setCopiedEndpoint(true);
-      window.setTimeout(() => setCopiedEndpoint(false), 1800);
-    } catch {
-      // ignore
-    }
   };
 
   const stats = data?.stats;
@@ -400,36 +386,8 @@ export function DashboardPage() {
 
         {/* Right Rail */}
         <aside className="space-y-8 lg:col-span-4">
-          {/* Endpoint Box */}
-          <section className="glass rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-medium text-zinc-300">Client endpoint</h2>
-              <Badge variant="outline">HF compatible</Badge>
-            </div>
-
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#09090b]/80 px-3 py-2">
-              <code className="truncate font-mono text-xs text-zinc-200">{endpointUrl}</code>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                onClick={() => void handleCopyEndpoint()}
-                title="Copy export HF_ENDPOINT"
-              >
-                {copiedEndpoint ? (
-                  <Check className="size-3.5 text-[#3ec46d]" strokeWidth={2} />
-                ) : (
-                  <Copy className="size-3.5 text-zinc-400" strokeWidth={1.75} />
-                )}
-              </Button>
-            </div>
-
-            <p className="text-xs leading-relaxed text-zinc-500">
-              Set <code className="font-mono text-zinc-300">HF_ENDPOINT</code> in{" "}
-              <code className="font-mono text-zinc-300">huggingface_hub</code>, vLLM, or Unsloth
-              Studio to serve mirrored weights offline.
-            </p>
-          </section>
+          {/* Disk Storage Breakdown */}
+          <StorageBreakdownCard storage={stats?.storage} loading={loading} compact />
 
           {/* Activity Feed (Unboxed) */}
           <section className="space-y-3">

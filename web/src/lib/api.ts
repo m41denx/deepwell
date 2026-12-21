@@ -173,6 +173,22 @@ export interface ProgressEvent {
   eta_seconds: number;
 }
 
+export interface StorageBreakdown {
+  storage_type: string;
+  path?: string;
+  disk_available: boolean;
+  disk_total_bytes: number;
+  disk_free_bytes: number;
+  models_bytes: number;
+  datasets_bytes: number;
+  other_bytes: number;
+}
+
+export interface StorageStatsResponse {
+  storage: StorageBreakdown;
+  public_url: string;
+}
+
 export interface DashboardStats {
   total_repos: number;
   models_count: number;
@@ -181,12 +197,14 @@ export interface DashboardStats {
   active_jobs: number;
   protected_count: number;
   storage_type: string;
+  storage?: StorageBreakdown;
 }
 
 export interface DashboardResponse {
   stats: DashboardStats;
   active_jobs: SyncJob[];
   recent_activity: ActivityLog[];
+  public_url?: string;
 }
 
 export interface RemoteRepo {
@@ -201,6 +219,7 @@ export interface RemoteRepo {
   private: boolean;
   gated: boolean;
   license: string;
+  num_parameters?: number;
 }
 
 export interface RemoteRepoInfo {
@@ -514,6 +533,7 @@ export const api = {
     q?: string;
     kind?: RepoKind;
     filter?: string;
+    num_parameters?: string;
     sort?: string;
     limit?: number;
   }): Promise<ExploreSearchResponse> {
@@ -675,7 +695,11 @@ export const api = {
     return request<void>(`/api/v1/tokens/${id}`, { method: "DELETE" });
   },
 
-  // Storage GC
+  // Storage
+  getStorageStats(): Promise<StorageStatsResponse> {
+    return request<StorageStatsResponse>("/api/v1/storage/stats");
+  },
+
   runGC(): Promise<GCResult> {
     return request<GCResult>("/api/v1/storage/gc", { method: "POST" });
   },

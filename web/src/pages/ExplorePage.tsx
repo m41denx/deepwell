@@ -12,6 +12,7 @@ import {
 import { api, type RemoteRepo } from "@/lib/api";
 import {
   formatCompactNumber,
+  formatParameters,
   formatRelativeTime,
   inspectRouteFor,
   parseHFInput,
@@ -46,12 +47,23 @@ const SORT_OPTIONS = [
   { value: "lastModified", label: "Recently updated" },
 ] as const;
 
+const SIZE_OPTIONS = [
+  { value: "all", label: "Any size" },
+  { value: "max:8B", label: "< 8B" },
+  { value: "min:8B,max:15B", label: "8B – 15B" },
+  { value: "min:15B,max:35B", label: "15B – 35B" },
+  { value: "min:35B,max:100B", label: "35B – 100B" },
+  { value: "min:100B,max:300B", label: "100B – 300B" },
+  { value: "min:300B", label: "300B+" },
+] as const;
+
 export function ExplorePage() {
   const [, setLocation] = useLocation();
 
   const [kind, setKind] = useState<RepoKind>("model");
   const [query, setQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<string>("gguf");
+  const [sizeClass, setSizeClass] = useState<string>("all");
   const [sort, setSort] = useState<string>("trendingScore");
 
   const [items, setItems] = useState<RemoteRepo[]>([]);
@@ -62,7 +74,13 @@ export function ExplorePage() {
   const parsedDirect = useMemo(() => parseHFInput(query), [query]);
 
   const runSearch = useCallback(
-    async (opts: { q: string; kind: RepoKind; filter: string; sort: string }) => {
+    async (opts: {
+      q: string;
+      kind: RepoKind;
+      filter: string;
+      numParameters: string;
+      sort: string;
+    }) => {
       setLoading(true);
       setError(null);
       try {
@@ -85,6 +103,10 @@ export function ExplorePage() {
           q: effectiveQuery,
           kind: opts.kind,
           filter: effectiveFilter,
+          num_parameters:
+            opts.kind === "model" && opts.numParameters !== "all"
+              ? opts.numParameters
+              : undefined,
           sort: opts.sort,
           limit: 30,
         });
@@ -101,10 +123,16 @@ export function ExplorePage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void runSearch({ q: query, kind, filter: activeFilter, sort });
+      void runSearch({
+        q: query,
+        kind,
+        filter: activeFilter,
+        numParameters: sizeClass,
+        sort,
+      });
     }, 260);
     return () => window.clearTimeout(timer);
-  }, [query, kind, activeFilter, sort, runSearch]);
+  }, [query, kind, activeFilter, sizeClass, sort, runSearch]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -113,7 +141,13 @@ export function ExplorePage() {
       setLocation(inspectRouteFor(targetKind, parsedDirect.repoId));
       return;
     }
-    void runSearch({ q: query, kind, filter: activeFilter, sort });
+    void runSearch({
+      q: query,
+      kind,
+      filter: activeFilter,
+      numParameters: sizeClass,
+      sort,
+    });
   };
 
   return (
@@ -160,6 +194,20 @@ export function ExplorePage() {
               className="h-10 pl-10"
             />
           </div>
+          {kind === "model" && (
+            <Select value={sizeClass} onValueChange={setSizeClass}>
+              <SelectTrigger className="h-10 w-full sm:w-36">
+                <SelectValue placeholder="Size" />
+              </SelectTrigger>
+              <SelectContent>
+                {SIZE_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           <Select value={sort} onValueChange={setSort}>
             <SelectTrigger className="h-10 w-full sm:w-44">
               <SelectValue placeholder="Sort by" />
@@ -321,6 +369,11 @@ export function ExplorePage() {
 
                     {/* Format & Task */}
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {repo.num_parameters ? (
+                        <Badge variant="default" className="font-mono text-[10px]">
+                          {formatParameters(repo.num_parameters)}
+                        </Badge>
+                      ) : null}
                       {notableTags.map((tag) => (
                         <Badge key={tag} variant="outline" className="font-mono text-[10px]">
                           {tag}

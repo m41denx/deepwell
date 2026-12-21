@@ -3,6 +3,7 @@ import {
   formatBytes,
   formatCompactNumber,
   formatETA,
+  formatParameters,
   formatRelativeTime,
   formatSpeed,
   parseHFInput,
@@ -34,10 +35,15 @@ describe("formatBytes & formatSpeed & formatETA", () => {
     expect(formatRelativeTime("2026-12-19T12:00:00Z", now)).toBe("2d ago");
   });
 
-  it("formats compact numbers", () => {
+  it("formats compact numbers and parameter counts", () => {
     expect(formatCompactNumber(420)).toBe("420");
     expect(formatCompactNumber(12450)).toBe("12.4k");
     expect(formatCompactNumber(1_250_000)).toBe("1.3M");
+    expect(formatParameters(0)).toBe("");
+    expect(formatParameters(671_000_000)).toBe("671M");
+    expect(formatParameters(4_326_000_000)).toBe("4.3B");
+    expect(formatParameters(35_100_000_000)).toBe("35B");
+    expect(formatParameters(1_200_000_000_000)).toBe("1.2T");
   });
 });
 

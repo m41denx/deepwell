@@ -1,10 +1,8 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import {
   Activity,
-  Check,
   Compass,
-  Copy,
   FolderArchive,
   LayoutDashboard,
   LogOut,
@@ -14,7 +12,6 @@ import type { User } from "@/lib/api";
 import { useSSE } from "@/lib/sse";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
@@ -110,7 +107,6 @@ function buildBreadcrumbs(location: string): Crumb[] {
 export function Layout({ user, onLogout, children }: LayoutProps) {
   const [location] = useLocation();
   const { connected, activeTransferCount } = useSSE();
-  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
 
   const isNavActive = (href: string) => {
     if (href === "/") return location === "/";
@@ -118,17 +114,6 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
   };
 
   const crumbs = buildBreadcrumbs(location);
-  const endpointOrigin = typeof window !== "undefined" ? window.location.origin : "";
-
-  const handleCopyEndpoint = async () => {
-    try {
-      await navigator.clipboard.writeText(`export HF_ENDPOINT=${endpointOrigin}`);
-      setCopiedEndpoint(true);
-      window.setTimeout(() => setCopiedEndpoint(false), 1800);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
 
   return (
     <TooltipProvider delayDuration={150}>
@@ -238,7 +223,7 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
         </Sidebar>
 
         <SidebarInset className="relative overflow-x-clip bg-[#09090b] text-zinc-100">
-          {/* Visible subtle hyprr grid + quiet radial light pool (no shader wave) */}
+          {/* Subtle hyprr grid + quiet radial light pool (no shader wave) */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[520px] overflow-hidden"
@@ -270,36 +255,14 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
               </nav>
             </div>
 
-            <div className="flex shrink-0 items-center gap-2">
-              {activeTransferCount > 0 && (
-                <Link href="/jobs">
-                  <Badge variant="info" className="tabular-nums">
-                    <span className="size-1.5 rounded-full bg-[#5b9cf3]" />
-                    {activeTransferCount} active
-                  </Badge>
-                </Link>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                onClick={() => void handleCopyEndpoint()}
-                className="hidden gap-1.5 font-mono text-[11px] text-zinc-400 sm:inline-flex"
-                title={`Copy export HF_ENDPOINT=${endpointOrigin}`}
-              >
-                {copiedEndpoint ? (
-                  <>
-                    <Check className="size-3 text-[#3ec46d]" strokeWidth={2} />
-                    <span className="font-sans text-zinc-200">Endpoint copied</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="size-3" strokeWidth={1.75} />
-                    <span>HF_ENDPOINT</span>
-                  </>
-                )}
-              </Button>
-            </div>
+            {activeTransferCount > 0 && (
+              <Link href="/jobs" className="shrink-0">
+                <Badge variant="info" className="tabular-nums">
+                  <span className="size-1.5 rounded-full bg-[#5b9cf3]" />
+                  {activeTransferCount} active
+                </Badge>
+              </Link>
+            )}
           </header>
 
           <main className="relative z-10 mx-auto w-full max-w-[1200px] flex-1 px-4 py-7 sm:px-6 lg:px-8">

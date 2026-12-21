@@ -6,11 +6,13 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
-import { api, type Repository } from "@/lib/api";
+import { api, type Repository, type StorageStatsResponse } from "@/lib/api";
 import { formatBytes, formatRelativeTime, shortSHA } from "@/lib/format";
 import { useSSE } from "@/lib/sse";
+import { EndpointCard } from "@/components/EndpointCard";
 import { RepoName } from "@/components/RepoName";
 import { StatusBadge } from "@/components/StatusBadge";
+import { StorageBreakdownCard } from "@/components/StorageBreakdownCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,6 +36,7 @@ export function LibraryPage() {
   const { lastJobEventAt } = useSSE();
 
   const [repos, setRepos] = useState<Repository[]>([]);
+  const [storageStats, setStorageStats] = useState<StorageStatsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,13 +48,17 @@ export function LibraryPage() {
 
   const loadRepos = useCallback(async () => {
     try {
-      const res = await api.listRepos({
-        q: q.trim() || undefined,
-        kind: kind === "all" ? undefined : kind,
-        status: status === "all" ? undefined : status,
-        origin: origin === "all" ? undefined : origin,
-      });
+      const [res, statsRes] = await Promise.all([
+        api.listRepos({
+          q: q.trim() || undefined,
+          kind: kind === "all" ? undefined : kind,
+          status: status === "all" ? undefined : status,
+          origin: origin === "all" ? undefined : origin,
+        }),
+        api.getStorageStats(),
+      ]);
       setRepos(res.items ?? []);
+      setStorageStats(statsRes);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load repositories");
@@ -103,6 +110,16 @@ export function LibraryPage() {
             </Link>
           </Button>
         </div>
+      </div>
+
+      {/* Storage Breakdown & Client Endpoint Strip */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <StorageBreakdownCard
+          storage={storageStats?.storage}
+          loading={loading}
+          className="lg:col-span-7"
+        />
+        <EndpointCard publicUrl={storageStats?.public_url} className="lg:col-span-5" />
       </div>
 
       {/* Unboxed Filter Row */}

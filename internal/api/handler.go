@@ -150,6 +150,7 @@ func (h *Handler) buildRouter() chi.Router {
 			r.Patch("/settings", h.handlePatchSettings)
 			r.Post("/settings/test-upstream", h.handleTestUpstream)
 
+			r.Get("/storage/stats", h.handleStorageStats)
 			r.Post("/storage/gc", h.handleStorageGC)
 
 			// Token management strictly forbids dw_ API token auth (self-escalation guard)
@@ -337,6 +338,7 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		"stats":           stats,
 		"active_jobs":     activeJobs,
 		"recent_activity": recentActivity,
+		"public_url":      h.resolvePublicURL(r),
 	})
 }
 
@@ -373,11 +375,12 @@ func (h *Handler) handleExploreSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items, err := h.upstream.Search(ctx, upstream.SearchQuery{
-		Query:  queryStr,
-		Kind:   kind,
-		Filter: strings.TrimSpace(q.Get("filter")),
-		Sort:   strings.TrimSpace(q.Get("sort")),
-		Limit:  limit,
+		Query:         queryStr,
+		Kind:          kind,
+		Filter:        strings.TrimSpace(q.Get("filter")),
+		NumParameters: strings.TrimSpace(q.Get("num_parameters")),
+		Sort:          strings.TrimSpace(q.Get("sort")),
+		Limit:         limit,
 	})
 	if err != nil {
 		writeServiceError(w, err)
@@ -1118,7 +1121,19 @@ func (h *Handler) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- Storage GC ---
+// --- Storage ---
+
+func (h *Handler) handleStorageStats(w http.ResponseWriter, r *http.Request) {
+	breakdown, err := h.mirror.GetStorageBreakdown(r.Context(), h.storageType())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load storage stats", "")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"storage":    breakdown,
+		"public_url": h.resolvePublicURL(r),
+	})
+}
 
 func (h *Handler) handleStorageGC(w http.ResponseWriter, r *http.Request) {
 	res, err := h.mirror.RunGC(r.Context())

@@ -89,26 +89,28 @@ func (e *UpstreamError) Unwrap() error {
 
 // SearchQuery defines search parameters for discovering Hugging Face repositories.
 type SearchQuery struct {
-	Query  string   `json:"query"`
-	Kind   RepoKind `json:"kind"`
-	Filter string   `json:"filter"`
-	Sort   string   `json:"sort"`
-	Limit  int      `json:"limit"`
+	Query         string   `json:"query"`
+	Kind          RepoKind `json:"kind"`
+	Filter        string   `json:"filter"`
+	NumParameters string   `json:"num_parameters"`
+	Sort          string   `json:"sort"`
+	Limit         int      `json:"limit"`
 }
 
 // RemoteRepo represents a repository summary returned from upstream search.
 type RemoteRepo struct {
-	ID           string   `json:"id"`
-	Kind         RepoKind `json:"kind"`
-	Author       string   `json:"author"`
-	Likes        int      `json:"likes"`
-	Downloads    int      `json:"downloads"`
-	PipelineTag  string   `json:"pipeline_tag"`
-	Tags         []string `json:"tags"`
-	LastModified string   `json:"last_modified"`
-	Private      bool     `json:"private"`
-	Gated        bool     `json:"gated"`
-	License      string   `json:"license"`
+	ID            string   `json:"id"`
+	Kind          RepoKind `json:"kind"`
+	Author        string   `json:"author"`
+	Likes         int      `json:"likes"`
+	Downloads     int      `json:"downloads"`
+	PipelineTag   string   `json:"pipeline_tag"`
+	Tags          []string `json:"tags"`
+	LastModified  string   `json:"last_modified"`
+	Private       bool     `json:"private"`
+	Gated         bool     `json:"gated"`
+	License       string   `json:"license"`
+	NumParameters int64    `json:"num_parameters,omitempty"`
 }
 
 // RemoteRepoInfo represents detailed repository metadata from the Hugging Face Hub API.

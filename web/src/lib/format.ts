@@ -107,6 +107,26 @@ export function formatCompactNumber(value: number | null | undefined): string {
 }
 
 /**
+ * Formats a model parameter count (e.g., 35_000_000_000 -> "35B", 4_326_000_000 -> "4.3B").
+ */
+export function formatParameters(count: number | null | undefined): string {
+  if (count == null || !Number.isFinite(count) || count <= 0) return "";
+  if (count >= 1_000_000_000_000) {
+    const t = count / 1_000_000_000_000;
+    return `${t >= 10 ? Math.round(t) : t.toFixed(1).replace(/\.0$/, "")}T`;
+  }
+  if (count >= 1_000_000_000) {
+    const b = count / 1_000_000_000;
+    return `${b >= 10 ? Math.round(b) : b.toFixed(1).replace(/\.0$/, "")}B`;
+  }
+  if (count >= 1_000_000) {
+    const m = count / 1_000_000;
+    return `${m >= 10 ? Math.round(m) : m.toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  return formatCompactNumber(count);
+}
+
+/**
  * Shortens a 40-char git commit SHA to 8 characters for compact display.
  */
 export function shortSHA(sha: string | null | undefined): string {

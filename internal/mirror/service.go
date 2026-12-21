@@ -94,15 +94,29 @@ type DryRunResult struct {
 	TotalSelectedBytes int64    `json:"total_selected_bytes"`
 }
 
+// StorageBreakdown reports Deepwell's stored footprint alongside host disk
+// capacity for the volume where mirrored blobs reside.
+type StorageBreakdown struct {
+	StorageType    string `json:"storage_type"`
+	Path           string `json:"path,omitempty"`
+	DiskAvailable  bool   `json:"disk_available"`
+	DiskTotalBytes int64  `json:"disk_total_bytes"`
+	DiskFreeBytes  int64  `json:"disk_free_bytes"`
+	ModelsBytes    int64  `json:"models_bytes"`
+	DatasetsBytes  int64  `json:"datasets_bytes"`
+	OtherBytes     int64  `json:"other_bytes"`
+}
+
 // DashboardStats aggregates top-level metrics for the Web UI dashboard.
 type DashboardStats struct {
-	TotalRepos     int64  `json:"total_repos"`
-	ModelsCount    int64  `json:"models_count"`
-	DatasetsCount  int64  `json:"datasets_count"`
-	StoredBytes    int64  `json:"stored_bytes"`
-	ActiveJobs     int64  `json:"active_jobs"`
-	ProtectedCount int64  `json:"protected_count"`
-	StorageType    string `json:"storage_type"`
+	TotalRepos     int64            `json:"total_repos"`
+	ModelsCount    int64            `json:"models_count"`
+	DatasetsCount  int64            `json:"datasets_count"`
+	StoredBytes    int64            `json:"stored_bytes"`
+	ActiveJobs     int64            `json:"active_jobs"`
+	ProtectedCount int64            `json:"protected_count"`
+	StorageType    string           `json:"storage_type"`
+	Storage        StorageBreakdown `json:"storage"`
 }
 
 // ProgressEvent is published over events.Hub as EventProgress during active transfers.
@@ -1191,7 +1205,74 @@ func (s *Service) GetDashboardStats(ctx context.Context, storageType string) (*D
 		return nil, fmt.Errorf("count protected repositories: %w", err)
 	}
 
+	breakdown, err := s.GetStorageBreakdown(ctx, storageType)
+	if err != nil {
+		return nil, err
+	}
+	stats.Storage = *breakdown
+
 	return stats, nil
+}
+
+// GetStorageBreakdown computes stored bytes partitioned by models and datasets
+// along with host filesystem capacity/free/other bytes when using local storage.
+func (s *Service) GetStorageBreakdown(ctx context.Context, storageType string) (*StorageBreakdown, error) {
+	out := &StorageBreakdown{
+		StorageType: storageType,
+	}
+	d := s.db.WithContext(ctx)
+
+	if err := d.Raw(`
+		SELECT COALESCE(SUM(b.size), 0)
+		FROM blobs b
+		WHERE b.sha256 IN (
+			SELECT DISTINCT fe.blob_sha256
+			FROM file_entries fe
+			JOIN snapshots s ON s.id = fe.snapshot_id
+			JOIN repositories r ON r.id = s.repository_id
+			WHERE r.kind = ? AND fe.blob_sha256 IS NOT NULL AND fe.blob_sha256 != ''
+		)
+	`, db.RepoKindModel).Scan(&out.ModelsBytes).Error; err != nil {
+		return nil, fmt.Errorf("sum model blob bytes: %w", err)
+	}
+
+	if err := d.Raw(`
+		SELECT COALESCE(SUM(b.size), 0)
+		FROM blobs b
+		WHERE b.sha256 IN (
+			SELECT DISTINCT fe.blob_sha256
+			FROM file_entries fe
+			JOIN snapshots s ON s.id = fe.snapshot_id
+			JOIN repositories r ON r.id = s.repository_id
+			WHERE r.kind = ? AND fe.blob_sha256 IS NOT NULL AND fe.blob_sha256 != ''
+		)
+		AND b.sha256 NOT IN (
+			SELECT DISTINCT fe.blob_sha256
+			FROM file_entries fe
+			JOIN snapshots s ON s.id = fe.snapshot_id
+			JOIN repositories r ON r.id = s.repository_id
+			WHERE r.kind = ? AND fe.blob_sha256 IS NOT NULL AND fe.blob_sha256 != ''
+		)
+	`, db.RepoKindDataset, db.RepoKindModel).Scan(&out.DatasetsBytes).Error; err != nil {
+		return nil, fmt.Errorf("sum dataset blob bytes: %w", err)
+	}
+
+	if localStore, ok := s.store.(*store.LocalStore); ok {
+		out.Path = localStore.Root()
+		if total, free, statOK := store.DiskUsage(out.Path); statOK && total > 0 {
+			out.DiskAvailable = true
+			out.DiskTotalBytes = total
+			out.DiskFreeBytes = free
+			used := total - free
+			other := used - out.ModelsBytes - out.DatasetsBytes
+			if other < 0 {
+				other = 0
+			}
+			out.OtherBytes = other
+		}
+	}
+
+	return out, nil
 }
 
 // --- Background Sync Execution ---
