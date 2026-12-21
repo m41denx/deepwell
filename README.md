@@ -4,10 +4,12 @@
 
 DeepWell keeps archival, takedown-proof copies of Hugging Face repositories on your own Local FS or S3 storage and serves them over a Hugging Face Hub-compatible HTTP API (`HF_ENDPOINT`) — ready for air-gapped networks, `vLLM`, `llama-server`, Unsloth Studio, `huggingface_hub`, and `datasets`.
 
+![DeepWell Web UI](.github/assets/screenshot.png)
+
 ## Features
 
 - **Explore & Selective Mirroring:** Search Hugging Face directly inside the Web UI, preview classified **GGUF quantizations** (multi-shard sets grouped automatically), **Engram / PLE files** (`engram/*-engram-<Quant>.gguf_file`), **mmproj** vision projectors, image/audio model components, and dataset configs/splits — plus an **Advanced** file tree & include/exclude glob editor with live size calculation.
-- **Takedown & Soft-Takedown Protection:** Scheduled refreshes never delete local weights if upstream returns `404`/`451` (`upstream_gone`). If a new upstream commit drops previously mirrored selected files, Deepwell holds `main` at the last known-good snapshot (`soft_takedown_review`) until you explicitly approve advancing.
+- **Takedown & Soft-Takedown Protection:** Scheduled refreshes never delete local weights if upstream returns `404`/`451` (`upstream_gone`). If a new upstream commit drops previously mirrored selected files, DeepWell holds `main` at the last known-good snapshot (`soft_takedown_review`) until you explicitly approve advancing.
 - **Harbor-Style Streaming Pull-Through:** Optional allowlisted pull-through proxy over plain resumable HTTPS (no Xet). Uncached files stream immediately to the client via spool-and-tail coalescing while persisting SHA-256-verified blobs to storage in parallel.
 - **Pluggable Storage & Zero-CGO SQLite:** Metadata lives in SQLite (GORM, WAL mode); blobs live in content-addressed **Local FS** or **S3-compatible** storage with cross-snapshot deduplication and manual Blob GC.
 - **Encrypted Secrets & Scoped Tokens:** First-account-is-admin bootstrap, AES-256-GCM encrypted origin-bound upstream HF tokens, and scoped `dw_` client tokens.
@@ -33,9 +35,9 @@ make build
 ./deepwell
 ```
 
-## Using Deepwell with Clients
+## Using DeepWell with Clients
 
-Point any Hugging Face-compatible client at Deepwell via `HF_ENDPOINT`:
+Point any Hugging Face-compatible client at DeepWell via `HF_ENDPOINT`:
 
 ```bash
 export HF_ENDPOINT="http://localhost:8080"
@@ -53,11 +55,11 @@ llama-server -m Qwen3-UD-Q4_K_XL-00001-of-00004.gguf \
   --ple engram/Qwen3-engram-Q8_0.gguf_file
 ```
 
-Every mirrored repository page also includes a **Use This Model** panel with copyable commands pre-filled with your Deepwell URL and exact mirrored GGUF / `--ple` / `--mmproj` paths.
+Every mirrored repository page also includes a **Use This Model** panel with copyable commands pre-filled with your DeepWell URL and exact mirrored GGUF / `--ple` / `--mmproj` paths.
 
 ## Configuration
 
-Deepwell reads optional `deepwell.yaml` (`-config /path/to/deepwell.yaml`) and `DEEPWELL_*` environment variables:
+DeepWell reads optional `deepwell.yaml` (`-config /path/to/deepwell.yaml`) and `DEEPWELL_*` environment variables:
 
 | Variable | Default | Description |
 |---|---|---|
