@@ -1,0 +1,15 @@
+# Runtime data & SQLite files
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Build artifacts
+/deepwell
+web/node_modules
+web/dist
+internal/web/dist/*
+!internal/web/dist/.gitkeep
+
+# OS files
+.DS_Store
