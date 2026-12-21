@@ -25,8 +25,9 @@ LABEL org.opencontainers.image.source="https://github.com/m41denx/deepwell" \
       org.opencontainers.image.licenses="MIT"
 
 RUN apk add --no-cache ca-certificates tzdata wget \
-    && adduser -D -u 1000 deepwell \
+    && addgroup -g 1000 -S deepwell \
     && mkdir -p /data \
+    && adduser -u 1000 -S -G deepwell -h /data deepwell \
     && chown -R deepwell:deepwell /data
 
 COPY --from=go-builder /out/deepwell /usr/local/bin/deepwell
