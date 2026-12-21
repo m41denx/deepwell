@@ -23,7 +23,7 @@ env:
 
 jobs:
   docker:
-    name: Build & Push (${{ env.REGISTRY }})
+    name: Build & Push (ghcr.io)
     runs-on: ubuntu-latest
     permissions:
       contents: read
