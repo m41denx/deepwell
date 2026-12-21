@@ -12,7 +12,6 @@ import { formatBytes, formatETA, formatRelativeTime, formatSpeed } from "@/lib/f
 import { useSSE } from "@/lib/sse";
 import { cn } from "@/lib/utils";
 import { RepoName } from "@/components/RepoName";
-import { StatusBadge } from "@/components/StatusBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -104,13 +103,10 @@ export function JobsPopover() {
       <PopoverTrigger asChild>
         <Button
           type="button"
-          variant={badgeCount > 0 ? "secondary" : "ghost"}
+          variant="secondary"
           size="xs"
           aria-label="Background jobs"
-          className={cn(
-            "h-8 gap-2 px-2.5 text-xs",
-            badgeCount === 0 && "text-zinc-400 hover:text-zinc-100",
-          )}
+          className="h-8 gap-2 px-2.5 text-xs text-zinc-200 hover:text-white"
         >
           <span className="relative flex items-center justify-center">
             <ListChecks className="size-3.5" strokeWidth={1.75} />
@@ -197,6 +193,14 @@ export function JobsPopover() {
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
+                          <span
+                            className={cn(
+                              "size-2 shrink-0 rounded-full",
+                              isPaused ? "bg-[#eab308]" : "bg-[#5b9cf3]",
+                            )}
+                            title={isPaused ? "Paused" : job.status === "queued" ? "Queued" : "Downloading"}
+                            aria-label={isPaused ? "Paused" : job.status}
+                          />
                           <Link
                             href={`/library/${job.repository_id}`}
                             onClick={() => setOpen(false)}
@@ -204,9 +208,8 @@ export function JobsPopover() {
                           >
                             <RepoName repoId={repoLabel} size="sm" />
                           </Link>
-                          <StatusBadge status={job.status} appearance="inline" />
                         </div>
-                        <p className="truncate font-mono text-[11px] text-zinc-500">
+                        <p className="truncate pl-4 font-mono text-[11px] text-zinc-500">
                           {currentFile}
                         </p>
                       </div>
@@ -290,18 +293,31 @@ export function JobsPopover() {
                     className="flex items-center justify-between gap-3 px-4 py-2.5"
                   >
                     <div className="min-w-0 space-y-0.5">
-                      <Link
-                        href={`/library/${job.repository_id}`}
-                        onClick={() => setOpen(false)}
-                        className="block truncate hover:underline"
-                      >
-                        <RepoName
-                          repoId={job.repository?.repo_id || `Repo #${job.repository_id}`}
-                          size="sm"
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={cn(
+                            "size-1.5 shrink-0 rounded-full",
+                            job.status === "completed"
+                              ? "bg-[#3ec46d]"
+                              : job.status === "failed"
+                                ? "bg-[#ef4d4d]"
+                                : "bg-zinc-500",
+                          )}
+                          title={job.status}
+                          aria-label={job.status}
                         />
-                      </Link>
-                      <div className="flex items-center gap-2.5 text-[11px] text-zinc-500 tabular-nums">
-                        <StatusBadge status={job.status} appearance="inline" className="text-[11px]" />
+                        <Link
+                          href={`/library/${job.repository_id}`}
+                          onClick={() => setOpen(false)}
+                          className="min-w-0 truncate hover:underline"
+                        >
+                          <RepoName
+                            repoId={job.repository?.repo_id || `Repo #${job.repository_id}`}
+                            size="sm"
+                          />
+                        </Link>
+                      </div>
+                      <div className="flex items-center gap-2.5 pl-3.5 text-[11px] text-zinc-500 tabular-nums">
                         <span className="font-mono">{formatBytes(job.transferred_bytes)}</span>
                         <span>{formatRelativeTime(job.finished_at ?? job.created_at)}</span>
                       </div>
