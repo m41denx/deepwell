@@ -24,7 +24,7 @@ Open `http://localhost:8080`, create your administrator account on `/setup`, and
 
 ### From Source
 
-Requires Go 1.24+ and [Bun](https://bun.sh) 1.x.
+Requires Go 1.26+ and [Bun](https://bun.sh) 1.x.
 
 ```bash
 make build

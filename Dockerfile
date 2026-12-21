@@ -1,22 +1,29 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1-alpine AS web-builder
+FROM --platform=$BUILDPLATFORM oven/bun:1-alpine AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY web/ ./
 RUN bun run typecheck && bun run build
 
-FROM golang:1.24-alpine AS go-builder
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS go-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ ./cmd/
 COPY internal/ ./internal/
+RUN rm -rf ./internal/web/dist
 COPY --from=web-builder /src/web/dist/ ./internal/web/dist/
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/deepwell ./cmd/deepwell
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/deepwell ./cmd/deepwell
 
 FROM alpine:3.21
+LABEL org.opencontainers.image.source="https://github.com/m41denx/deepwell" \
+      org.opencontainers.image.description="Self-hosted Hugging Face mirror and registry for GGUF models and datasets" \
+      org.opencontainers.image.licenses="MIT"
+
 RUN apk add --no-cache ca-certificates tzdata wget \
     && adduser -D -u 1000 deepwell \
     && mkdir -p /data \

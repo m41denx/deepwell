@@ -4,6 +4,8 @@ data/
 deepwell
 web/node_modules
 web/dist
+internal/web/dist/*
+!internal/web/dist/.gitkeep
 *.db
 *.db-wal
 *.db-shm
