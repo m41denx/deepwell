@@ -634,28 +634,8 @@ func TestResumablePartDownloadRecovery(t *testing.T) {
 	}
 
 	res1 := waitForJob(t, env.database, job1.ID)
-	if res1.Status != db.JobStatusFailed {
-		t.Fatalf("expected attempt 1 to fail due to truncation, got %s", res1.Status)
-	}
-
-	// Verify .part file exists with exact partial byte length in stagingDir.
-	partPath := env.svc.StagingPath(repo.ID, "2222222222222222222222222222222222222222", weight.Path)
-	st, err := os.Stat(partPath)
-	if err != nil {
-		t.Fatalf("expected .part file to remain on disk for resume: %v", err)
-	}
-	if st.Size() != partialBytes {
-		t.Fatalf("expected .part size=%d, got %d", partialBytes, st.Size())
-	}
-
-	// Retry job: must resume via Range: bytes=10000- and verify complete SHA-256!
-	job2, err := env.svc.RetryJob(ctx, job1.ID)
-	if err != nil {
-		t.Fatalf("RetryJob: %v", err)
-	}
-	res2 := waitForJob(t, env.database, job2.ID)
-	if res2.Status != db.JobStatusCompleted {
-		t.Fatalf("expected resumed job to complete, got %s (err=%s)", res2.Status, res2.ErrorMessage)
+	if res1.Status != db.JobStatusCompleted {
+		t.Fatalf("expected truncated stream to auto-resume and complete, got %s (err=%s)", res1.Status, res1.ErrorMessage)
 	}
 
 	// Verify upstream received the exact Range resume header.
@@ -664,9 +644,13 @@ func TestResumablePartDownloadRecovery(t *testing.T) {
 		t.Fatalf("expected Range header bytes=%d-, got %v", partialBytes, ranges)
 	}
 
-	// Verify .part file was cleaned up and full blob matches payload byte-for-byte.
+	// Verify .part & .sha256state files were cleaned up and full blob matches payload byte-for-byte.
+	partPath := env.svc.StagingPath(repo.ID, "2222222222222222222222222222222222222222", weight.Path)
 	if _, err := os.Stat(partPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expected .part file to be removed after commit, err=%v", err)
+	}
+	if _, err := os.Stat(partHashStatePath(partPath)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected .sha256state file to be removed after commit, err=%v", err)
 	}
 	if got := readBlobBytes(t, env.blobStore, weight.sha256Hex()); !bytes.Equal(got, payload) {
 		t.Fatalf("resumed blob content mismatch")

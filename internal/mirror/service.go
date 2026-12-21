@@ -3,10 +3,13 @@ package mirror
 import (
 	"context"
 	"crypto/sha256"
+	"encoding"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"net/http"
@@ -32,7 +35,9 @@ import (
 const (
 	defaultRevision         = "main"
 	progressEmitInterval    = 250 * time.Millisecond
-	downloadCopyBufferBytes = 64 * 1024
+	downloadCopyBufferBytes = 256 * 1024
+	hashReadBufferBytes     = 4 * 1024 * 1024
+	maxZeroProgressRetries  = 5
 )
 
 // Sentinel errors returned by Service operations.
@@ -2147,12 +2152,17 @@ func (s *Service) downloadAndCommitEntry(
 ) error {
 	partPath := s.StagingPath(repo.ID, snap.CommitSHA, entry.Path)
 
-	var existingLen int64
+	var (
+		existingLen int64
+		existingMod int64
+	)
 	if st, err := os.Stat(partPath); err == nil && !st.IsDir() {
 		existingLen = st.Size()
+		existingMod = st.ModTime().UnixNano()
 		if entry.Size > 0 && existingLen > entry.Size {
-			_ = os.Remove(partPath)
+			removePartFiles(partPath)
 			existingLen = 0
+			existingMod = 0
 		}
 	}
 
@@ -2161,20 +2171,45 @@ func (s *Service) downloadAndCommitEntry(
 		expectedSHA = strings.ToLower(entry.OID)
 	}
 
+	hasher := sha256.New()
+
 	// If a complete .part file is already on disk, verify and commit without hitting upstream.
 	if entry.Size > 0 && existingLen == entry.Size {
-		onPhase(db.JobPhaseVerifying)
-		sum, err := hashFile(ctx, partPath)
-		if err == nil && (expectedSHA == "" || sum == expectedSHA) {
+		var sum string
+		var hashErr error
+		if loadPartHashState(partPath, existingLen, existingMod, hasher) {
+			sum = hex.EncodeToString(hasher.Sum(nil))
+		} else {
+			onPhase(db.JobPhaseVerifying)
+			sum, hashErr = hashFile(ctx, partPath)
+		}
+		if hashErr == nil && (expectedSHA == "" || sum == expectedSHA) {
 			onDelta(existingLen)
 			onPhase(db.JobPhaseStoring)
-			return s.commitPartFile(ctx, partPath, entry, sum, existingLen, "")
+			if err := s.commitPartFile(ctx, partPath, entry, sum, existingLen, ""); err != nil {
+				return err
+			}
+			_ = os.Remove(partHashStatePath(partPath))
+			return nil
 		}
-		_ = os.Remove(partPath)
+		removePartFiles(partPath)
+		hasher.Reset()
 		existingLen = 0
+		existingMod = 0
 	}
 
+	// Prepare SHA-256 state for any partial .part file BEFORE opening an HTTP stream
+	// so the upstream CDN connection never sits idle during disk verification.
 	if existingLen > 0 {
+		if loadPartHashState(partPath, existingLen, existingMod, hasher) {
+			slog.Info("resuming file instantly from hash checkpoint", "repo", repo.RepoID, "file", entry.Path, "offset", existingLen)
+		} else {
+			onPhase(db.JobPhaseVerifying)
+			slog.Info("hashing existing partial file before resume", "repo", repo.RepoID, "file", entry.Path, "offset", existingLen)
+			if err := hashFileInto(ctx, partPath, hasher); err != nil {
+				return fmt.Errorf("hash existing part file: %w", err)
+			}
+		}
 		onDelta(existingLen)
 	}
 
@@ -2183,131 +2218,210 @@ func (s *Service) downloadAndCommitEntry(
 		rev = normalizeRevision(repo.DefaultRevision)
 	}
 
-	rangeStart := int64(-1)
-	if existingLen > 0 {
-		rangeStart = existingLen
-	}
+	curOffset := existingLen
+	expectedSize := entry.Size
+	var lastContentType string
+	buf := make([]byte, downloadCopyBufferBytes)
+	retryBackoffs := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 15 * time.Second, 30 * time.Second}
+	zeroProgressAttempts := 0
 
-	stream, err := s.upstream.OpenFile(ctx, upstream.RepoKind(repo.Kind), repo.RepoID, rev, entry.Path, rangeStart, -1)
-	if err != nil {
-		// If upstream rejected the range (e.g. 416), discard .part and retry from byte 0.
-		var upErr *upstream.UpstreamError
-		if existingLen > 0 && errors.As(err, &upErr) && upErr.StatusCode == http.StatusRequestedRangeNotSatisfiable {
-			_ = os.Remove(partPath)
-			onDelta(-existingLen)
-			existingLen = 0
-			stream, err = s.upstream.OpenFile(ctx, upstream.RepoKind(repo.Kind), repo.RepoID, rev, entry.Path, -1, -1)
-		}
-		if err != nil {
+	for {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-	}
-	defer stream.Body.Close()
 
-	hasher := sha256.New()
-	var partFile *os.File
-
-	if existingLen > 0 && stream.StatusCode == http.StatusPartialContent {
-		// Hash existing prefix so SHA-256 covers the complete file in one pass.
-		onPhase(db.JobPhaseVerifying)
-		if err := hashFileInto(ctx, partPath, hasher); err != nil {
-			return fmt.Errorf("hash existing part file: %w", err)
+		rangeStart := int64(-1)
+		if curOffset > 0 {
+			rangeStart = curOffset
 		}
-		partFile, err = os.OpenFile(partPath, os.O_WRONLY|os.O_APPEND, 0o644)
+
+		stream, err := s.upstream.OpenFile(ctx, upstream.RepoKind(repo.Kind), repo.RepoID, rev, entry.Path, rangeStart, -1)
 		if err != nil {
-			return fmt.Errorf("open part file for resume: %w", err)
-		}
-	} else {
-		// Full download (either fresh or server ignored Range and returned 200 OK).
-		if existingLen > 0 {
-			onDelta(-existingLen)
-			existingLen = 0
-		}
-		partFile, err = os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			return fmt.Errorf("create part file: %w", err)
-		}
-	}
-
-	onPhase(db.JobPhaseDownloading)
-	buf := make([]byte, downloadCopyBufferBytes)
-	var written int64
-	var streamErr error
-	for {
-		if ctx.Err() != nil {
-			streamErr = ctx.Err()
-			break
-		}
-		n, readErr := stream.Body.Read(buf)
-		if n > 0 {
-			if s.limiter != nil {
-				if waitErr := s.limiter.Wait(ctx, n); waitErr != nil {
-					streamErr = waitErr
-					break
-				}
+			// If upstream rejected the range (e.g. 416), discard .part and retry from byte 0.
+			var upErr *upstream.UpstreamError
+			if curOffset > 0 && errors.As(err, &upErr) && upErr.StatusCode == http.StatusRequestedRangeNotSatisfiable {
+				removePartFiles(partPath)
+				hasher.Reset()
+				onDelta(-curOffset)
+				curOffset = 0
+				stream, err = s.upstream.OpenFile(ctx, upstream.RepoKind(repo.Kind), repo.RepoID, rev, entry.Path, -1, -1)
 			}
-			chunk := buf[:n]
-			if _, wErr := partFile.Write(chunk); wErr != nil {
-				streamErr = fmt.Errorf("write part file: %w", wErr)
+			if err != nil {
+				if ctx.Err() != nil || isUpstreamUnavailableOrRestricted(err) {
+					return err
+				}
+				zeroProgressAttempts++
+				if zeroProgressAttempts > maxZeroProgressRetries {
+					return err
+				}
+				waitDur := retryBackoffs[min(zeroProgressAttempts-1, len(retryBackoffs)-1)]
+				slog.Warn("upstream open failed; retrying",
+					"repo", repo.RepoID,
+					"file", entry.Path,
+					"offset", curOffset,
+					"attempt", zeroProgressAttempts,
+					"backoff", waitDur,
+					"error", err,
+				)
+				if waitErr := sleepWithContext(ctx, waitDur); waitErr != nil {
+					return waitErr
+				}
+				continue
+			}
+		}
+
+		if stream.ContentType != "" {
+			lastContentType = stream.ContentType
+		}
+		if expectedSize <= 0 && stream.TotalSize >= 0 {
+			expectedSize = stream.TotalSize
+		}
+
+		var partFile *os.File
+		if curOffset > 0 && stream.StatusCode == http.StatusPartialContent {
+			partFile, err = os.OpenFile(partPath, os.O_WRONLY|os.O_APPEND, 0o644)
+			if err != nil {
+				_ = stream.Body.Close()
+				return fmt.Errorf("open part file for resume: %w", err)
+			}
+		} else {
+			// Full download (either fresh or server ignored Range and returned 200 OK).
+			if curOffset > 0 {
+				hasher.Reset()
+				onDelta(-curOffset)
+				curOffset = 0
+			}
+			_ = os.Remove(partHashStatePath(partPath))
+			partFile, err = os.OpenFile(partPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+			if err != nil {
+				_ = stream.Body.Close()
+				return fmt.Errorf("create part file: %w", err)
+			}
+		}
+
+		onPhase(db.JobPhaseDownloading)
+		var attemptWritten int64
+		var streamErr error
+		for {
+			if ctx.Err() != nil {
+				streamErr = ctx.Err()
 				break
 			}
-			_, _ = hasher.Write(chunk)
-			written += int64(n)
-			onDelta(int64(n))
-		}
-		if readErr != nil {
-			if !errors.Is(readErr, io.EOF) {
-				streamErr = readErr
+			n, readErr := stream.Body.Read(buf)
+			if n > 0 {
+				if s.limiter != nil {
+					if waitErr := s.limiter.Wait(ctx, n); waitErr != nil {
+						streamErr = waitErr
+						break
+					}
+				}
+				chunk := buf[:n]
+				if _, wErr := partFile.Write(chunk); wErr != nil {
+					streamErr = fmt.Errorf("write part file: %w", wErr)
+					break
+				}
+				_, _ = hasher.Write(chunk)
+				attemptWritten += int64(n)
+				curOffset += int64(n)
+				onDelta(int64(n))
 			}
-			break
+			if readErr != nil {
+				if !errors.Is(readErr, io.EOF) {
+					streamErr = readErr
+				}
+				break
+			}
 		}
-	}
+		_ = stream.Body.Close()
 
-	if streamErr != nil {
-		_ = partFile.Sync()
-		_ = partFile.Close()
-		// Preserve .part file on disk so subsequent retry can resume from existingLen+written!
-		return streamErr
+		syncErr := partFile.Sync()
+		closeErr := partFile.Close()
+
+		if streamErr != nil {
+			// Persist .part + SHA-256 checkpoint so pause/resume or retry is instant.
+			if syncErr == nil && closeErr == nil && curOffset > 0 {
+				savePartHashState(partPath, hasher)
+			}
+			if ctx.Err() != nil || isUpstreamUnavailableOrRestricted(streamErr) {
+				return streamErr
+			}
+			if attemptWritten >= 1024*1024 {
+				zeroProgressAttempts = 0
+			} else {
+				zeroProgressAttempts++
+			}
+			if zeroProgressAttempts > maxZeroProgressRetries {
+				return streamErr
+			}
+			waitDur := retryBackoffs[min(max(zeroProgressAttempts-1, 0), len(retryBackoffs)-1)]
+			slog.Warn("download stream interrupted; resuming from offset",
+				"repo", repo.RepoID,
+				"file", entry.Path,
+				"offset", curOffset,
+				"attempt_bytes", attemptWritten,
+				"retry", zeroProgressAttempts,
+				"backoff", waitDur,
+				"error", streamErr,
+			)
+			if waitErr := sleepWithContext(ctx, waitDur); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+
+		if syncErr != nil {
+			return fmt.Errorf("sync part file: %w", syncErr)
+		}
+		if closeErr != nil {
+			return fmt.Errorf("close part file: %w", closeErr)
+		}
+
+		if expectedSize >= 0 && curOffset < expectedSize {
+			savePartHashState(partPath, hasher)
+			if attemptWritten >= 1024*1024 {
+				zeroProgressAttempts = 0
+			} else {
+				zeroProgressAttempts++
+			}
+			if zeroProgressAttempts > maxZeroProgressRetries {
+				return fmt.Errorf("incomplete download: received %d of %d bytes", curOffset, expectedSize)
+			}
+			waitDur := retryBackoffs[min(max(zeroProgressAttempts-1, 0), len(retryBackoffs)-1)]
+			slog.Warn("download stream ended early; resuming from offset",
+				"repo", repo.RepoID,
+				"file", entry.Path,
+				"offset", curOffset,
+				"expected", expectedSize,
+				"retry", zeroProgressAttempts,
+				"backoff", waitDur,
+			)
+			if waitErr := sleepWithContext(ctx, waitDur); waitErr != nil {
+				return waitErr
+			}
+			continue
+		}
+
+		if expectedSize >= 0 && curOffset > expectedSize {
+			removePartFiles(partPath)
+			return fmt.Errorf("size mismatch: got %d bytes, expected %d", curOffset, expectedSize)
+		}
+
+		break
 	}
 
 	onPhase(db.JobPhaseVerifying)
-	syncErr := partFile.Sync()
-	closeErr := partFile.Close()
-	if syncErr != nil {
-		return fmt.Errorf("sync part file: %w", syncErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close part file: %w", closeErr)
-	}
-
-	finalSize := existingLen + written
-	expectedSize := entry.Size
-	if expectedSize <= 0 {
-		if stream.TotalSize >= 0 {
-			expectedSize = stream.TotalSize
-		} else {
-			expectedSize = -1
-		}
-	}
-
-	if expectedSize >= 0 && finalSize != expectedSize {
-		if finalSize < expectedSize {
-			// Truncated/interrupted stream: keep .part file on disk for resume!
-			return fmt.Errorf("incomplete download: received %d of %d bytes", finalSize, expectedSize)
-		}
-		// Oversized/corrupt stream: remove .part so retry starts clean.
-		_ = os.Remove(partPath)
-		return fmt.Errorf("size mismatch: got %d bytes, expected %d", finalSize, expectedSize)
-	}
-
 	computedSHA := hex.EncodeToString(hasher.Sum(nil))
 	if expectedSHA != "" && computedSHA != expectedSHA {
-		_ = os.Remove(partPath)
+		removePartFiles(partPath)
 		return fmt.Errorf("sha256 mismatch: got %s, expected %s", computedSHA, expectedSHA)
 	}
 
 	onPhase(db.JobPhaseStoring)
-	return s.commitPartFile(ctx, partPath, entry, computedSHA, finalSize, stream.ContentType)
+	if err := s.commitPartFile(ctx, partPath, entry, computedSHA, curOffset, lastContentType); err != nil {
+		return err
+	}
+	_ = os.Remove(partHashStatePath(partPath))
+	return nil
 }
 
 func (s *Service) commitPartFile(
@@ -3005,6 +3119,89 @@ func removeString(slice []string, val string) []string {
 	return out
 }
 
+type partHashCheckpoint struct {
+	Size      int64  `json:"size"`
+	ModTimeNS int64  `json:"mod_time_ns"`
+	StateB64  string `json:"state_b64"`
+}
+
+func partHashStatePath(partPath string) string {
+	return partPath + ".sha256state"
+}
+
+func removePartFiles(partPath string) {
+	_ = os.Remove(partPath)
+	_ = os.Remove(partHashStatePath(partPath))
+}
+
+func savePartHashState(partPath string, h hash.Hash) {
+	bm, ok := h.(encoding.BinaryMarshaler)
+	if !ok {
+		return
+	}
+	st, err := os.Stat(partPath)
+	if err != nil || st.IsDir() || st.Size() <= 0 {
+		return
+	}
+	rawState, err := bm.MarshalBinary()
+	if err != nil {
+		return
+	}
+	cp := partHashCheckpoint{
+		Size:      st.Size(),
+		ModTimeNS: st.ModTime().UnixNano(),
+		StateB64:  base64.StdEncoding.EncodeToString(rawState),
+	}
+	payload, err := json.Marshal(cp)
+	if err != nil {
+		return
+	}
+	statePath := partHashStatePath(partPath)
+	tmpPath := statePath + ".tmp"
+	if err := os.WriteFile(tmpPath, payload, 0o644); err != nil {
+		return
+	}
+	_ = os.Rename(tmpPath, statePath)
+}
+
+func loadPartHashState(partPath string, size, modTimeNS int64, h hash.Hash) bool {
+	bu, ok := h.(encoding.BinaryUnmarshaler)
+	if !ok {
+		return false
+	}
+	raw, err := os.ReadFile(partHashStatePath(partPath))
+	if err != nil {
+		return false
+	}
+	var cp partHashCheckpoint
+	if err := json.Unmarshal(raw, &cp); err != nil {
+		return false
+	}
+	if cp.Size != size || cp.ModTimeNS != modTimeNS || cp.StateB64 == "" {
+		return false
+	}
+	stateBytes, err := base64.StdEncoding.DecodeString(cp.StateB64)
+	if err != nil {
+		return false
+	}
+	if err := bu.UnmarshalBinary(stateBytes); err != nil {
+		h.Reset()
+		return false
+	}
+	return true
+}
+
+func sleepWithContext(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 func hashFile(ctx context.Context, path string) (string, error) {
 	h := sha256.New()
 	if err := hashFileInto(ctx, path, h); err != nil {
@@ -3020,7 +3217,7 @@ func hashFileInto(ctx context.Context, path string, w io.Writer) error {
 	}
 	defer f.Close()
 
-	buf := make([]byte, downloadCopyBufferBytes)
+	buf := make([]byte, hashReadBufferBytes)
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()

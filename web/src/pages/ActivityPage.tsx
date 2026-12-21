@@ -231,6 +231,8 @@ export function ActivityPage() {
                           variant="secondary"
                           size="xs"
                           title="Resume job"
+                          aria-label="Resume job"
+                          className="size-7 px-0 sm:w-auto sm:px-2.5"
                           disabled={busyJobId === job.id}
                           onClick={() => void handleJobAction(job.id, api.resumeJob)}
                         >
@@ -243,6 +245,8 @@ export function ActivityPage() {
                           variant="secondary"
                           size="xs"
                           title="Pause job"
+                          aria-label="Pause job"
+                          className="size-7 px-0 sm:w-auto sm:px-2.5"
                           disabled={busyJobId === job.id}
                           onClick={() => void handleJobAction(job.id, api.pauseJob)}
                         >
@@ -255,6 +259,8 @@ export function ActivityPage() {
                         variant="outline"
                         size="xs"
                         title="Cancel job"
+                        aria-label="Cancel job"
+                        className="size-7 px-0 sm:w-auto sm:px-2.5"
                         disabled={busyJobId === job.id}
                         onClick={() => void handleJobAction(job.id, api.cancelJob)}
                       >

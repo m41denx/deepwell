@@ -263,6 +263,8 @@ export function DashboardPage() {
                               variant="secondary"
                               size="xs"
                               title="Resume job"
+                              aria-label="Resume job"
+                              className="size-7 px-0 sm:w-auto sm:px-2.5"
                               disabled={cancelingId === job.id}
                               onClick={() => void handleJobAction(job.id, api.resumeJob)}
                             >
@@ -275,6 +277,8 @@ export function DashboardPage() {
                               variant="secondary"
                               size="xs"
                               title="Pause job"
+                              aria-label="Pause job"
+                              className="size-7 px-0 sm:w-auto sm:px-2.5"
                               disabled={cancelingId === job.id}
                               onClick={() => void handleJobAction(job.id, api.pauseJob)}
                             >
@@ -287,6 +291,8 @@ export function DashboardPage() {
                             variant="outline"
                             size="xs"
                             title="Cancel job"
+                            aria-label="Cancel job"
+                            className="size-7 px-0 sm:w-auto sm:px-2.5"
                             disabled={cancelingId === job.id}
                             onClick={() => void handleJobAction(job.id, api.cancelJob)}
                           >
