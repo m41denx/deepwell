@@ -26,7 +26,7 @@ export type RepoStatus =
 export type FileState = "remote" | "downloading" | "present" | "failed";
 
 export type JobTrigger = "manual" | "schedule" | "pull_through" | "dry_run";
-export type JobStatus = "queued" | "running" | "completed" | "failed" | "canceled";
+export type JobStatus = "queued" | "running" | "paused" | "completed" | "failed" | "canceled";
 
 export interface User {
   id: number;
@@ -638,12 +638,30 @@ export const api = {
     return request<{ items: SyncJob[] }>(`/api/v1/jobs${buildQuery({ limit })}`);
   },
 
+  pauseJob(id: number): Promise<{ job: SyncJob }> {
+    return request<{ job: SyncJob }>(`/api/v1/jobs/${id}/pause`, { method: "POST" });
+  },
+
+  resumeJob(id: number): Promise<{ job: SyncJob }> {
+    return request<{ job: SyncJob }>(`/api/v1/jobs/${id}/resume`, { method: "POST" });
+  },
+
   cancelJob(id: number): Promise<{ job: SyncJob }> {
     return request<{ job: SyncJob }>(`/api/v1/jobs/${id}/cancel`, { method: "POST" });
   },
 
   retryJob(id: number): Promise<{ job: SyncJob }> {
     return request<{ job: SyncJob }>(`/api/v1/jobs/${id}/retry`, { method: "POST" });
+  },
+
+  // Activity Log
+  listActivity(params: {
+    category?: string;
+    level?: string;
+    q?: string;
+    limit?: number;
+  } = {}): Promise<{ items: ActivityLog[] }> {
+    return request<{ items: ActivityLog[] }>(`/api/v1/activity${buildQuery(params)}`);
   },
 
   // Settings

@@ -141,8 +141,12 @@ func (h *Handler) buildRouter() chi.Router {
 			r.Post("/repos/{id}/files/pull", h.handlePullFile)
 
 			r.Get("/jobs", h.handleListJobs)
+			r.Post("/jobs/{id}/pause", h.handlePauseJob)
+			r.Post("/jobs/{id}/resume", h.handleResumeJob)
 			r.Post("/jobs/{id}/cancel", h.handleCancelJob)
 			r.Post("/jobs/{id}/retry", h.handleRetryJob)
+
+			r.Get("/activity", h.handleListActivity)
 
 			r.Get("/events", h.handleEventsSSE)
 
@@ -318,7 +322,7 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	activeJobs := make([]db.SyncJob, 0)
 	if err := h.db.WithContext(ctx).
 		Preload("Repository").
-		Where("status IN ?", []string{db.JobStatusQueued, db.JobStatusRunning}).
+		Where("status IN ?", []string{db.JobStatusQueued, db.JobStatusRunning, db.JobStatusPaused}).
 		Order("created_at DESC, id DESC").
 		Find(&activeJobs).Error; err != nil {
 		writeError(w, http.StatusInternalServerError, "failed to load active jobs", "")
@@ -327,6 +331,7 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 	recentActivity := make([]db.ActivityLog, 0)
 	if err := h.db.WithContext(ctx).
+		Where("event_type NOT LIKE ? AND event_type != ?", "auth.%", "settings.updated").
 		Order("created_at DESC, id DESC").
 		Limit(30).
 		Find(&recentActivity).Error; err != nil {
@@ -850,6 +855,38 @@ func (h *Handler) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *Handler) handlePauseJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+
+	job, err := h.mirror.PauseJob(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"job": job,
+	})
+}
+
+func (h *Handler) handleResumeJob(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUintParam(w, r, "id")
+	if !ok {
+		return
+	}
+
+	job, err := h.mirror.ResumeJob(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"job": job,
+	})
+}
+
 func (h *Handler) handleCancelJob(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUintParam(w, r, "id")
 	if !ok {
@@ -879,6 +916,58 @@ func (h *Handler) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{
 		"job": job,
+	})
+}
+
+// --- Activity Log ---
+
+func (h *Handler) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	q := r.URL.Query()
+
+	limit := 100
+	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
+		if n, err := strconv.Atoi(rawLimit); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	if limit > maxJobsLimit {
+		limit = maxJobsLimit
+	}
+
+	// Exclude interactive HTTP/auth actions (logins, setup, token ops, settings saves)
+	// so the Activity Log focuses strictly on mirroring, scanning, pulling, proxying,
+	// scheduling, and storage operations.
+	query := h.db.WithContext(ctx).Model(&db.ActivityLog{}).
+		Where("event_type NOT LIKE ? AND event_type != ?", "auth.%", "settings.updated")
+
+	if cat := strings.ToLower(strings.TrimSpace(q.Get("category"))); cat != "" && cat != "all" {
+		switch cat {
+		case "mirror", "pullthrough", "storage", "scheduler":
+			query = query.Where("event_type LIKE ?", cat+".%")
+		}
+	}
+
+	if level := strings.ToLower(strings.TrimSpace(q.Get("level"))); level != "" && level != "all" {
+		query = query.Where("level = ?", level)
+	}
+
+	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
+		like := "%" + search + "%"
+		query = query.Where(
+			"LOWER(repo_id) LIKE ? OR LOWER(message) LIKE ? OR LOWER(event_type) LIKE ?",
+			like, like, like,
+		)
+	}
+
+	items := make([]db.ActivityLog, 0)
+	if err := query.Order("created_at DESC, id DESC").Limit(limit).Find(&items).Error; err != nil {
+		writeError(w, http.StatusInternalServerError, "failed to load activity log", "")
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items": items,
 	})
 }
 

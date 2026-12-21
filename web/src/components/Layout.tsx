@@ -1,17 +1,17 @@
 import type { ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import {
-  Activity,
   Compass,
   FolderArchive,
   LayoutDashboard,
   LogOut,
+  ScrollText,
   Settings,
 } from "lucide-react";
 import type { User } from "@/lib/api";
 import { useSSE } from "@/lib/sse";
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
+import { JobsPopover } from "@/components/JobsPopover";
 import { Separator } from "@/components/ui/separator";
 import {
   Sidebar,
@@ -23,7 +23,6 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
-  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -45,7 +44,7 @@ const REGISTRY_NAV = [
 ] as const;
 
 const SYSTEM_NAV = [
-  { href: "/jobs", label: "Transfers", icon: Activity },
+  { href: "/activity", label: "Activity log", icon: ScrollText },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -99,14 +98,14 @@ function buildBreadcrumbs(location: string): Crumb[] {
   if (location.startsWith("/library/")) {
     return [{ label: "Library", href: "/library" }, { label: "Repository" }];
   }
-  if (location === "/jobs") return [{ label: "Transfers" }];
+  if (location === "/activity" || location === "/jobs") return [{ label: "Activity log" }];
   if (location === "/settings") return [{ label: "Settings" }];
   return [{ label: "Deepwell" }];
 }
 
 export function Layout({ user, onLogout, children }: LayoutProps) {
   const [location] = useLocation();
-  const { connected, activeTransferCount } = useSSE();
+  const { connected } = useSSE();
 
   const isNavActive = (href: string) => {
     if (href === "/") return location === "/";
@@ -179,11 +178,6 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
                           <span>{label}</span>
                         </Link>
                       </SidebarMenuButton>
-                      {href === "/jobs" && activeTransferCount > 0 && (
-                        <SidebarMenuBadge className="font-mono text-[11px] text-[#5b9cf3] tabular-nums">
-                          {activeTransferCount}
-                        </SidebarMenuBadge>
-                      )}
                     </SidebarMenuItem>
                   ))}
                 </SidebarMenu>
@@ -255,14 +249,9 @@ export function Layout({ user, onLogout, children }: LayoutProps) {
               </nav>
             </div>
 
-            {activeTransferCount > 0 && (
-              <Link href="/jobs" className="shrink-0">
-                <Badge variant="info" className="tabular-nums">
-                  <span className="size-1.5 rounded-full bg-[#5b9cf3]" />
-                  {activeTransferCount} active
-                </Badge>
-              </Link>
-            )}
+            <div className="flex shrink-0 items-center gap-2">
+              <JobsPopover />
+            </div>
           </header>
 
           <main className="relative z-10 mx-auto w-full max-w-[1200px] flex-1 px-4 py-7 sm:px-6 lg:px-8">

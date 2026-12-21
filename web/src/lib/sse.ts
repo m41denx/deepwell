@@ -8,6 +8,7 @@ export interface SSEState {
   jobUpdates: Record<number, SyncJob>;
   recentEvents: ActivityLog[];
   activeTransferCount: number;
+  pausedTransferCount: number;
   lastJobEventAt: number;
 }
 
@@ -17,8 +18,14 @@ const defaultSSEState: SSEState = {
   jobUpdates: {},
   recentEvents: [],
   activeTransferCount: 0,
+  pausedTransferCount: 0,
   lastJobEventAt: 0,
 };
+
+export function isOperationalActivityEvent(eventType: string | undefined): boolean {
+  if (!eventType) return false;
+  return !eventType.startsWith("auth.") && eventType !== "settings.updated";
+}
 
 const SSEContext = createContext<SSEState>(defaultSSEState);
 
@@ -70,7 +77,12 @@ export function useEventStream(enabled = true): SSEState {
           [job.id]: job,
         }));
         setLastJobEventAt(Date.now());
-        if (job.status === "completed" || job.status === "failed" || job.status === "canceled") {
+        if (
+          job.status === "completed" ||
+          job.status === "failed" ||
+          job.status === "canceled" ||
+          job.status === "paused"
+        ) {
           setProgressByJob((prev) => {
             if (!(job.id in prev)) return prev;
             const next = { ...prev };
@@ -87,9 +99,10 @@ export function useEventStream(enabled = true): SSEState {
       try {
         const act = JSON.parse(raw) as ActivityLog;
         if (!act || typeof act.message !== "string") return;
+        if (!isOperationalActivityEvent(act.event_type)) return;
         setRecentEvents((prev) => {
           const filtered = prev.filter((item) => item.id !== act.id || act.id === 0);
-          return [act, ...filtered].slice(0, 30);
+          return [act, ...filtered].slice(0, 50);
         });
       } catch {
         // Ignore malformed payloads
@@ -158,16 +171,22 @@ export function useEventStream(enabled = true): SSEState {
     };
   }, [enabled]);
 
-  // Count active jobs from both progress telemetry and job status updates
+  // Count active and paused jobs from both progress telemetry and job status updates
   const activeJobIds = new Set<number>();
+  const pausedJobIds = new Set<number>();
   for (const idStr of Object.keys(progressByJob)) {
     activeJobIds.add(Number(idStr));
   }
   for (const job of Object.values(jobUpdates)) {
     if (job.status === "queued" || job.status === "running") {
       activeJobIds.add(job.id);
+      pausedJobIds.delete(job.id);
+    } else if (job.status === "paused") {
+      activeJobIds.delete(job.id);
+      pausedJobIds.add(job.id);
     } else {
       activeJobIds.delete(job.id);
+      pausedJobIds.delete(job.id);
     }
   }
 
@@ -177,6 +196,7 @@ export function useEventStream(enabled = true): SSEState {
     jobUpdates,
     recentEvents,
     activeTransferCount: activeJobIds.size,
+    pausedTransferCount: pausedJobIds.size,
     lastJobEventAt,
   };
 }

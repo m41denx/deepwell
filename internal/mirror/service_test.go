@@ -1165,3 +1165,69 @@ func TestCancelRunningJob(t *testing.T) {
 		t.Fatalf("expected final job status canceled, got %s", finalJob.Status)
 	}
 }
+
+func TestPauseAndResumeJob(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+
+	weight := makeLFSFile("resumable-Q4_K_M.gguf", []byte("resumable-transfer-payload"))
+	env.mock.setRepo(&mockHFRepo{
+		Kind:   upstream.KindModel,
+		RepoID: "org/PauseResume-GGUF",
+		SHA:    "1212121212121212121212121212121212121212",
+		Files: map[string]mockFile{
+			weight.Path: weight,
+		},
+	})
+
+	blockCh := make(chan struct{})
+	env.mock.setBlock("org/PauseResume-GGUF", weight.Path, blockCh)
+
+	_, job, err := env.svc.CreateOrUpdateMirror(ctx, CreateMirrorRequest{
+		Kind:      upstream.KindModel,
+		RepoID:    "org/PauseResume-GGUF",
+		Revision:  "main",
+		Selection: classifier.SelectionSpec{AllFiles: true},
+		StartSync: true,
+	})
+	if err != nil {
+		t.Fatalf("CreateOrUpdateMirror: %v", err)
+	}
+
+	// Let worker enter the blocked download, then pause.
+	time.Sleep(40 * time.Millisecond)
+	paused, err := env.svc.PauseJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("PauseJob: %v", err)
+	}
+	if paused.Status != db.JobStatusPaused {
+		t.Fatalf("expected job status paused, got %s", paused.Status)
+	}
+
+	// Unblock stream and wait for the paused worker to exit cleanly.
+	close(blockCh)
+	env.svc.Wait()
+
+	var afterPause db.SyncJob
+	_ = env.database.First(&afterPause, job.ID).Error
+	if afterPause.Status != db.JobStatusPaused {
+		t.Fatalf("expected persisted status paused after worker exit, got %s", afterPause.Status)
+	}
+
+	// Resume the paused job and confirm it completes cleanly.
+	resumed, err := env.svc.ResumeJob(ctx, job.ID)
+	if err != nil {
+		t.Fatalf("ResumeJob: %v", err)
+	}
+	if resumed.Status != db.JobStatusQueued && resumed.Status != db.JobStatusRunning {
+		t.Fatalf("expected resumed job queued/running, got %s", resumed.Status)
+	}
+
+	finalJob := waitForJob(t, env.database, job.ID)
+	if finalJob.Status != db.JobStatusCompleted {
+		t.Fatalf("expected resumed job completed, got %s (%s)", finalJob.Status, finalJob.ErrorMessage)
+	}
+	if got := readBlobBytes(t, env.blobStore, weight.sha256Hex()); !bytes.Equal(got, weight.Content) {
+		t.Fatalf("expected committed blob after resume")
+	}
+}

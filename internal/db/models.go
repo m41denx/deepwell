@@ -36,6 +36,7 @@ const (
 
 	JobStatusQueued    = "queued"
 	JobStatusRunning   = "running"
+	JobStatusPaused    = "paused"
 	JobStatusCompleted = "completed"
 	JobStatusFailed    = "failed"
 	JobStatusCanceled  = "canceled"

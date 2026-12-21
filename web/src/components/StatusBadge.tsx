@@ -16,6 +16,7 @@ type KnownStatus =
   | "failed"
   | "queued"
   | "running"
+  | "paused"
   | "completed"
   | "canceled";
 
@@ -34,6 +35,7 @@ const STATUS_MAP: Record<KnownStatus, StatusConfig> = {
   running: { label: "Running", variant: "info", dot: "bg-[#5b9cf3]", text: "text-[#5b9cf3]" },
   downloading: { label: "Downloading", variant: "info", dot: "bg-[#5b9cf3]", text: "text-[#5b9cf3]" },
   queued: { label: "Queued", variant: "info", dot: "bg-[#5b9cf3]", text: "text-[#5b9cf3]" },
+  paused: { label: "Paused", variant: "warning", dot: "bg-[#eab308]", text: "text-[#eab308]" },
   partial: { label: "Partial", variant: "warning", dot: "bg-[#eab308]", text: "text-[#eab308]" },
   upstream_gone: { label: "Preserved", variant: "warning", dot: "bg-[#eab308]", text: "text-[#eab308]" },
   upstream_restricted: { label: "Restricted", variant: "warning", dot: "bg-[#eab308]", text: "text-[#eab308]" },

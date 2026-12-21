@@ -548,3 +548,64 @@ func TestEventsSSE_HeadersEventAndHeartbeat(t *testing.T) {
 		t.Fatalf("SSE assertions failed: connected=%v event=%v heartbeat=%v", gotConnected, gotEvent, gotHeartbeat)
 	}
 }
+
+func TestActivityLogExcludesAuthAndFiltersByCategory(t *testing.T) {
+	h, _, _, database := setupAPITestServer(t, nil)
+
+	setupRec := doJSONReq(t, h, http.MethodPost, "/api/v1/auth/setup", map[string]string{
+		"username": "admin",
+		"password": "password123",
+	}, nil, "")
+	if setupRec.Code != http.StatusCreated {
+		t.Fatalf("setup status = %d: %s", setupRec.Code, setupRec.Body.String())
+	}
+	var cookie *http.Cookie
+	for _, c := range setupRec.Result().Cookies() {
+		if c.Name == auth.SessionCookieName {
+			cookie = c
+			break
+		}
+	}
+	if cookie == nil {
+		t.Fatalf("expected session cookie after setup")
+	}
+
+	ctx := context.Background()
+	_ = database.LogActivity(ctx, db.ActivityLevelInfo, "auth.login", "", "User admin logged in", nil)
+	_ = database.LogActivity(ctx, db.ActivityLevelInfo, "settings.updated", "", "Runtime settings updated", nil)
+	_ = database.LogActivity(ctx, db.ActivityLevelInfo, "mirror.synced", "unsloth/Qwen4-35B-A3B-GGUF", "Synced 4 files", nil)
+	_ = database.LogActivity(ctx, db.ActivityLevelInfo, "pullthrough.cached", "bartowski/Llama-GGUF", "Cached on demand", nil)
+	_ = database.LogActivity(ctx, db.ActivityLevelInfo, "storage.gc", "", "Reclaimed 2 blobs", nil)
+
+	rec := doJSONReq(t, h, http.MethodGet, "/api/v1/activity", nil, cookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/activity status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var allResp struct {
+		Items []db.ActivityLog `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &allResp); err != nil {
+		t.Fatalf("decode activity response: %v", err)
+	}
+	if len(allResp.Items) != 3 {
+		t.Fatalf("expected 3 operational events (excluding auth.* & settings.updated), got %d: %+v", len(allResp.Items), allResp.Items)
+	}
+	for _, item := range allResp.Items {
+		if strings.HasPrefix(item.EventType, "auth.") || item.EventType == "settings.updated" {
+			t.Fatalf("unexpected non-operational event in activity log: %s", item.EventType)
+		}
+	}
+
+	// Category filter: pullthrough only
+	recPT := doJSONReq(t, h, http.MethodGet, "/api/v1/activity?category=pullthrough", nil, cookie, "")
+	if recPT.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/activity?category=pullthrough status = %d", recPT.Code)
+	}
+	var ptResp struct {
+		Items []db.ActivityLog `json:"items"`
+	}
+	_ = json.Unmarshal(recPT.Body.Bytes(), &ptResp)
+	if len(ptResp.Items) != 1 || ptResp.Items[0].EventType != "pullthrough.cached" {
+		t.Fatalf("expected 1 pullthrough event, got %+v", ptResp.Items)
+	}
+}

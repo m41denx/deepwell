@@ -5,6 +5,8 @@ import {
   ArrowUpRight,
   Compass,
   Database,
+  Pause,
+  Play,
   RefreshCw,
   Search,
   Square,
@@ -67,7 +69,7 @@ export function DashboardPage() {
       map.set(j.id, j);
     }
     for (const j of Object.values(jobUpdates)) {
-      if (j.status === "queued" || j.status === "running") {
+      if (j.status === "queued" || j.status === "running" || j.status === "paused") {
         map.set(j.id, j);
       } else {
         map.delete(j.id);
@@ -91,10 +93,10 @@ export function DashboardPage() {
     return combined.slice(0, 12);
   }, [recentEvents, data?.recent_activity]);
 
-  const handleCancelJob = async (jobId: number) => {
+  const handleJobAction = async (jobId: number, action: (id: number) => Promise<unknown>) => {
     setCancelingId(jobId);
     try {
-      await api.cancelJob(jobId);
+      await action(jobId);
       await loadDashboard();
     } finally {
       setCancelingId(null);
@@ -212,12 +214,12 @@ export function DashboardPage() {
           {liveActiveJobs.length > 0 && (
             <section className="space-y-3">
               <div className="flex items-center justify-between">
-                <h2 className="text-sm font-medium text-zinc-200">Active transfers</h2>
+                <h2 className="text-sm font-medium text-zinc-200">Active jobs</h2>
                 <Link
-                  href="/jobs"
+                  href="/activity"
                   className="text-xs text-zinc-400 transition-colors hover:text-zinc-100"
                 >
-                  Open queue
+                  Activity log
                 </Link>
               </div>
 
@@ -250,16 +252,41 @@ export function DashboardPage() {
                           </div>
                           <p className="truncate font-mono text-xs text-zinc-400">{currentFile}</p>
                         </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="xs"
-                          disabled={cancelingId === job.id}
-                          onClick={() => void handleCancelJob(job.id)}
-                        >
-                          <Square className="size-3" strokeWidth={2} />
-                          Cancel
-                        </Button>
+                        <div className="flex items-center gap-1.5">
+                          {job.status === "paused" ? (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              disabled={cancelingId === job.id}
+                              onClick={() => void handleJobAction(job.id, api.resumeJob)}
+                            >
+                              <Play className="size-3" strokeWidth={2} />
+                              Resume
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="xs"
+                              disabled={cancelingId === job.id}
+                              onClick={() => void handleJobAction(job.id, api.pauseJob)}
+                            >
+                              <Pause className="size-3" strokeWidth={2} />
+                              Pause
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="xs"
+                            disabled={cancelingId === job.id}
+                            onClick={() => void handleJobAction(job.id, api.cancelJob)}
+                          >
+                            <Square className="size-3" strokeWidth={2} />
+                            Cancel
+                          </Button>
+                        </div>
                       </div>
 
                       <div className="mt-3.5 h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
@@ -393,13 +420,16 @@ export function DashboardPage() {
           <section className="space-y-3">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
               <h2 className="text-sm font-medium text-zinc-200">Recent activity</h2>
-              <span className="text-xs text-zinc-500 tabular-nums">
-                {mergedActivity.length}
-              </span>
+              <Link
+                href="/activity"
+                className="text-xs text-zinc-400 transition-colors hover:text-zinc-100"
+              >
+                View all
+              </Link>
             </div>
 
             {mergedActivity.length === 0 ? (
-              <p className="py-4 text-xs text-zinc-500">No events recorded yet.</p>
+              <p className="py-4 text-xs text-zinc-500">No operational activity recorded yet.</p>
             ) : (
               <div className="divide-y divide-white/[0.06]">
                 {mergedActivity.map((item, idx) => (

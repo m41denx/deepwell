@@ -159,6 +159,7 @@ type Service struct {
 	mu         sync.Mutex
 	activeJobs map[uint]context.CancelFunc
 	activeRepo map[uint]uint // repositoryID -> jobID
+	pausedJobs map[uint]bool // jobID -> true when canceled specifically for pause
 	wg         sync.WaitGroup
 	gcMu       sync.Mutex
 }
@@ -189,6 +190,7 @@ func NewService(
 		stagingDir: stagingDir,
 		activeJobs: make(map[uint]context.CancelFunc),
 		activeRepo: make(map[uint]uint),
+		pausedJobs: make(map[uint]bool),
 	}
 }
 
@@ -623,6 +625,12 @@ func (s *Service) StartSync(ctx context.Context, repoID uint, trigger string) (*
 	s.mu.Unlock()
 
 	s.publishJob(job)
+	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.sync_started", repo.RepoID,
+		fmt.Sprintf("Started %s sync for %s", trigger, repo.RepoID), map[string]any{
+			"repository_id": repo.ID,
+			"job_id":        job.ID,
+			"trigger":       trigger,
+		})
 
 	go s.runSyncJob(jobCtx, job.ID, repo.ID)
 
@@ -711,7 +719,7 @@ func (s *Service) DryRunSync(ctx context.Context, repoID uint) (*DryRunResult, e
 		localSHA = activeSnap.CommitSHA
 	}
 
-	return &DryRunResult{
+	res := &DryRunResult{
 		RepoID:             repo.RepoID,
 		LocalSHA:           localSHA,
 		UpstreamSHA:        commitSHA,
@@ -724,7 +732,25 @@ func (s *Service) DryRunSync(ctx context.Context, repoID uint) (*DryRunResult, e
 		BytesToDownload:    bytesToDownload,
 		TotalSelectedFiles: sel.FileCount,
 		TotalSelectedBytes: sel.TotalSize,
-	}, nil
+	}
+
+	scanMsg := fmt.Sprintf("Scanned %s: up to date at %s", repo.RepoID, shortSHA(commitSHA))
+	scanLevel := db.ActivityLevelInfo
+	if softTakedown {
+		scanLevel = db.ActivityLevelWarn
+		scanMsg = fmt.Sprintf("Scanned %s: %d mirrored file(s) dropped upstream", repo.RepoID, len(dropped))
+	} else if !res.UpToDate {
+		scanMsg = fmt.Sprintf("Scanned %s: %d file(s) to download (%d reused)", repo.RepoID, len(filesToDownload), len(reusedFiles))
+	}
+	s.logActivity(ctx, scanLevel, "mirror.dry_run", repo.RepoID, scanMsg, map[string]any{
+		"repository_id":     repo.ID,
+		"local_sha":         localSHA,
+		"upstream_sha":      commitSHA,
+		"files_to_download": len(filesToDownload),
+		"reused_files":      len(reusedFiles),
+	})
+
+	return res, nil
 }
 
 // ApproveSoftTakedown advances the repository's default RepoRef to its pending
@@ -1119,17 +1145,26 @@ func (s *Service) PullSingleFile(ctx context.Context, repoID uint, filePath stri
 	return &job, nil
 }
 
-// CancelJob cancels an active or queued synchronization job.
-func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error) {
+// PauseJob pauses a queued or running synchronization job while preserving
+// partial .part staging files on disk so ResumeJob can continue cleanly.
+func (s *Service) PauseJob(ctx context.Context, jobID uint) (*db.SyncJob, error) {
 	var job db.SyncJob
-	if err := s.db.WithContext(ctx).First(&job, jobID).Error; err != nil {
+	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrJobNotFound
 		}
 		return nil, fmt.Errorf("load sync job: %w", err)
 	}
 
+	if job.Status == db.JobStatusPaused {
+		return &job, nil
+	}
+	if job.Status != db.JobStatusQueued && job.Status != db.JobStatusRunning {
+		return nil, fmt.Errorf("%w: only queued or running jobs can be paused", ErrInvalidRequest)
+	}
+
 	s.mu.Lock()
+	s.pausedJobs[jobID] = true
 	cancelFn := s.activeJobs[jobID]
 	s.mu.Unlock()
 
@@ -1137,12 +1172,115 @@ func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 		cancelFn()
 	}
 
-	if job.Status == db.JobStatusQueued || job.Status == db.JobStatusRunning {
+	job.Status = db.JobStatusPaused
+	if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).
+		Where("id = ? AND status IN ?", job.ID, []string{db.JobStatusQueued, db.JobStatusRunning}).
+		Update("status", db.JobStatusPaused).Error; err != nil {
+		return nil, fmt.Errorf("mark job paused: %w", err)
+	}
+	s.publishJob(job)
+
+	repoName := ""
+	if job.Repository != nil {
+		repoName = job.Repository.RepoID
+	}
+	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_paused", repoName,
+		fmt.Sprintf("Paused sync job #%d", job.ID), map[string]any{
+			"job_id":        job.ID,
+			"repository_id": job.RepositoryID,
+		})
+
+	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
+		return nil, fmt.Errorf("reload sync job: %w", err)
+	}
+	return &job, nil
+}
+
+// ResumeJob resumes a paused synchronization job, reusing already committed
+// blobs and continuing any partial .part staging files via HTTP Range.
+func (s *Service) ResumeJob(ctx context.Context, jobID uint) (*db.SyncJob, error) {
+	var job db.SyncJob
+	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrJobNotFound
+		}
+		return nil, fmt.Errorf("load sync job: %w", err)
+	}
+	if job.Status != db.JobStatusPaused {
+		return nil, fmt.Errorf("%w: only paused jobs can be resumed", ErrInvalidRequest)
+	}
+
+	var repo db.Repository
+	if err := s.db.WithContext(ctx).First(&repo, job.RepositoryID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrRepoNotFound
+		}
+		return nil, fmt.Errorf("load repository: %w", err)
+	}
+
+	s.mu.Lock()
+	if _, exists := s.activeRepo[repo.ID]; exists {
+		s.mu.Unlock()
+		return nil, ErrSyncInProgress
+	}
+	delete(s.pausedJobs, job.ID)
+
+	job.Status = db.JobStatusQueued
+	job.ErrorMessage = ""
+	job.FinishedAt = nil
+	if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).Where("id = ?", job.ID).Updates(map[string]any{
+		"status":        db.JobStatusQueued,
+		"error_message": "",
+		"finished_at":   nil,
+	}).Error; err != nil {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("requeue paused job: %w", err)
+	}
+
+	jobCtx, cancel := context.WithCancel(context.Background())
+	s.activeJobs[job.ID] = cancel
+	s.activeRepo[repo.ID] = job.ID
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	job.Repository = &repo
+	s.publishJob(job)
+	s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_resumed", repo.RepoID,
+		fmt.Sprintf("Resumed sync job #%d for %s", job.ID, repo.RepoID), map[string]any{
+			"job_id":        job.ID,
+			"repository_id": repo.ID,
+		})
+
+	go s.runSyncJob(jobCtx, job.ID, repo.ID)
+
+	return &job, nil
+}
+
+// CancelJob cancels an active, queued, or paused synchronization job.
+func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error) {
+	var job db.SyncJob
+	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrJobNotFound
+		}
+		return nil, fmt.Errorf("load sync job: %w", err)
+	}
+
+	s.mu.Lock()
+	delete(s.pausedJobs, jobID)
+	cancelFn := s.activeJobs[jobID]
+	s.mu.Unlock()
+
+	if cancelFn != nil {
+		cancelFn()
+	}
+
+	if job.Status == db.JobStatusQueued || job.Status == db.JobStatusRunning || job.Status == db.JobStatusPaused {
 		now := time.Now().UTC()
 		job.Status = db.JobStatusCanceled
 		job.FinishedAt = &now
 		if err := s.db.WithContext(ctx).Model(&db.SyncJob{}).
-			Where("id = ? AND status IN ?", job.ID, []string{db.JobStatusQueued, db.JobStatusRunning}).
+			Where("id = ? AND status IN ?", job.ID, []string{db.JobStatusQueued, db.JobStatusRunning, db.JobStatusPaused}).
 			Updates(map[string]any{
 				"status":      db.JobStatusCanceled,
 				"finished_at": now,
@@ -1150,9 +1288,19 @@ func (s *Service) CancelJob(ctx context.Context, jobID uint) (*db.SyncJob, error
 			return nil, fmt.Errorf("mark job canceled: %w", err)
 		}
 		s.publishJob(job)
+
+		repoName := ""
+		if job.Repository != nil {
+			repoName = job.Repository.RepoID
+		}
+		s.logActivity(ctx, db.ActivityLevelInfo, "mirror.job_canceled", repoName,
+			fmt.Sprintf("Canceled sync job #%d", job.ID), map[string]any{
+				"job_id":        job.ID,
+				"repository_id": job.RepositoryID,
+			})
 	}
 
-	if err := s.db.WithContext(ctx).First(&job, jobID).Error; err != nil {
+	if err := s.db.WithContext(ctx).Preload("Repository").First(&job, jobID).Error; err != nil {
 		return nil, fmt.Errorf("reload sync job: %w", err)
 	}
 	return &job, nil
@@ -1300,7 +1448,7 @@ func (s *Service) runSyncJob(jobCtx context.Context, jobID, repoID uint) {
 	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
 		return
 	}
-	if job.Status == db.JobStatusCanceled || jobCtx.Err() != nil {
+	if job.Status == db.JobStatusCanceled || job.Status == db.JobStatusPaused || jobCtx.Err() != nil {
 		s.finalizeJobCanceled(bgCtx, &job, repoID)
 		return
 	}
@@ -1593,7 +1741,7 @@ func (s *Service) runSingleFileJob(jobCtx context.Context, jobID, repoID, snapsh
 	if err := s.db.WithContext(bgCtx).First(&job, jobID).Error; err != nil {
 		return
 	}
-	if job.Status == db.JobStatusCanceled || jobCtx.Err() != nil {
+	if job.Status == db.JobStatusCanceled || job.Status == db.JobStatusPaused || jobCtx.Err() != nil {
 		s.finalizeJobCanceled(bgCtx, &job, repoID)
 		return
 	}
@@ -2219,12 +2367,30 @@ func (s *Service) finalizeJobFailed(ctx context.Context, job *db.SyncJob, repo *
 	}
 }
 
+func (s *Service) consumePausedFlag(jobID uint) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pausedJobs[jobID] {
+		delete(s.pausedJobs, jobID)
+		return true
+	}
+	return false
+}
+
 func (s *Service) finalizeJobCanceled(ctx context.Context, job *db.SyncJob, repoID uint) {
-	now := time.Now().UTC()
-	job.Status = db.JobStatusCanceled
-	job.FinishedAt = &now
-	_ = s.db.WithContext(ctx).Save(job).Error
-	s.publishJob(*job)
+	wasPaused := s.consumePausedFlag(job.ID) || job.Status == db.JobStatusPaused
+	if wasPaused {
+		job.Status = db.JobStatusPaused
+		job.FinishedAt = nil
+		_ = s.db.WithContext(ctx).Save(job).Error
+		s.publishJob(*job)
+	} else {
+		now := time.Now().UTC()
+		job.Status = db.JobStatusCanceled
+		job.FinishedAt = &now
+		_ = s.db.WithContext(ctx).Save(job).Error
+		s.publishJob(*job)
+	}
 
 	// Restore repository status from its active snapshot if it was marked syncing.
 	_ = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

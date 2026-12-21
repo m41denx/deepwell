@@ -12,7 +12,7 @@ import { ExplorePage } from "@/pages/ExplorePage";
 import { InspectPage } from "@/pages/InspectPage";
 import { LibraryPage } from "@/pages/LibraryPage";
 import { RepoDetailPage } from "@/pages/RepoDetailPage";
-import { JobsPage } from "@/pages/JobsPage";
+import { ActivityPage } from "@/pages/ActivityPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 
 export function App() {
@@ -139,7 +139,8 @@ export function App() {
           <Route path="/library/:id">
             {(params) => <RepoDetailPage id={params.id} />}
           </Route>
-          <Route path="/jobs" component={JobsPage} />
+          <Route path="/activity" component={ActivityPage} />
+          <Route path="/jobs">{() => <Redirect to="/activity" />}</Route>
           <Route path="/settings" component={SettingsPage} />
           <Route path="/setup">{() => <Redirect to="/" />}</Route>
           <Route path="/login">{() => <Redirect to="/" />}</Route>
