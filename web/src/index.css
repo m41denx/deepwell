@@ -1,0 +1,156 @@
+@import "tailwindcss";
+
+@theme {
+  --default-font-family: "Geist", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* Forced dark monochrome zinc palette */
+  --color-background: oklch(0.145 0 0);
+  --color-foreground: oklch(0.985 0 0);
+  --color-card: oklch(0.185 0 0);
+  --color-popover: oklch(0.17 0 0);
+  --color-primary: oklch(0.985 0 0);
+  --color-primary-foreground: oklch(0.145 0 0);
+  --color-secondary: oklch(0.25 0 0);
+  --color-muted: oklch(0.2 0 0);
+  --color-muted-foreground: oklch(0.62 0 0);
+  --color-accent: oklch(0.27 0 0);
+  --color-border: oklch(1 0 0 / 8%);
+  --color-ring: oklch(1 0 0 / 30%);
+
+  /* Status hues — the only color in the chrome */
+  --color-success: #3ec46d;
+  --color-active: #5b9cf3;
+  --color-warning: #eab308;
+  --color-danger: #ef4d4d;
+}
+
+html {
+  color-scheme: dark;
+  overscroll-behavior: none;
+  background-color: #09090b;
+  color: oklch(0.985 0 0);
+}
+
+body {
+  font-family: var(--default-font-family);
+  background-color: #09090b;
+  color: oklch(0.985 0 0);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  min-height: 100dvh;
+}
+
+/* Fine 56px grid, used under a subtle top radial mask for atmosphere (no shader wave). */
+.grid-lines {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 56px 56px;
+}
+
+.grid-backdrop-mask {
+  mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, rgba(0, 0, 0, 0.9) 15%, transparent 100%);
+  -webkit-mask-image: radial-gradient(ellipse 85% 65% at 50% 0%, rgba(0, 0, 0, 0.9) 15%, transparent 100%);
+}
+
+/* Frosted panel: primary cards, modals, sticky inspector panels. */
+.glass {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+    0 24px 70px -24px rgba(0, 0, 0, 0.8);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+}
+
+/* Matte: small controls (secondary buttons, badges, chips, tabs, inputs). */
+.matte {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease;
+}
+
+.matte:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.matte:focus-visible,
+.matte-input:focus {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.matte[aria-selected="true"],
+.matte[data-active="true"] {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: rgba(255, 255, 255, 0.085);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.08);
+  color: oklch(0.985 0 0);
+}
+
+.matte-input {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+
+.matte-input:hover:not(:disabled) {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+/* Shine: subtle periodic highlight sweep on hero badge / featured element. */
+@keyframes shine {
+  0% {
+    transform: translateX(-120%) skewX(-20deg);
+  }
+  35%,
+  100% {
+    transform: translateX(260%) skewX(-20deg);
+  }
+}
+
+.shine::after {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+  pointer-events: none;
+  animation: shine 4.2s ease-in-out 1s infinite;
+  transform: translateX(-120%) skewX(-20deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shine::after {
+    animation: none;
+    display: none;
+  }
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+
+select option {
+  background-color: #141417;
+  color: #fafafa;
+}
