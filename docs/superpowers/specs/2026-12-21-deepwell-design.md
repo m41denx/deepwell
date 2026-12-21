@@ -1,7 +1,7 @@
 # Deepwell — Design Specification
 
 **Date:** 2026-12-21  
-**Status:** Draft (pending user approval)  
+**Status:** Approved (refined with clean-room protocol & safety insights from Hangar and Gitea Mirror)  
 **License:** MIT (clean-room implementation; conceptually inspired by [Hangar](https://github.com/hangar-hub/hangar) and [Gitea Mirror](https://github.com/RayLabsHQ/gitea-mirror))
 
 ---
@@ -258,14 +258,19 @@ Deepwell exposes standard HF Hub routes directly at its root URL (`HF_ENDPOINT=h
 | `/datasets/{ns}/{name}/resolve/{rev}/{path...}` | `GET`, `HEAD` | Download/stream dataset file |
 | `/{ns}/{name}/raw/{rev}/{path...}` | `GET`, `HEAD` | Raw file alias (same resolver) |
 
-**Critical HF Compatibility Headers on `/resolve/`:**
-- `ETag`: `"<sha256>"` (or LFS oid)
+**Critical HF Compatibility Headers & Wire Quirks (Hangar-verified):**
+- `ETag`: `"<sha256>"` (quoted, LFS sha256 or git oid)
 - `X-Linked-Etag`: `"<sha256>"`
-- `X-Linked-Size`: `<bytes>`
+- `X-Linked-Size`: `<bytes>` (omitted on off-origin redirects for files > 50 GB due to `huggingface_hub`'s `MAX_HTTP_DOWNLOAD_SIZE` check)
 - `X-Repo-Commit`: `<commit_sha>`
-- `Accept-Ranges: bytes`
-- `Content-Length` and `Content-Range` (for `206 Partial Content`)
-- **No Xet:** `/api/.../xet-read-token/...` returns `404` and no `X-Xet-*` headers are emitted, guaranteeing `huggingface_hub` uses standard resumable HTTPS.
+- `Accept-Ranges: bytes`, `Content-Length`, `Content-Range` (for `206`), `Content-Disposition: attachment; filename="..."`, `X-Content-Type-Options: nosniff`; **never** emit `Content-Encoding`.
+- **Escaped-path routing:** Split `r.URL.EscapedPath()` on `/` *before* `url.PathUnescape` per segment so encoded refs (`refs%2Fconvert%2Fparquet`) remain intact; also recognize unencoded 3-segment `refs/convert/{name}` and `refs/pr/{N}`.
+- **`POST .../paths-info/{rev}`:** Accept both `application/json` (`{"paths": [...]}`) and `application/x-www-form-urlencoded` (`paths` / `paths[]`).
+- **UTC timestamps:** Always `YYYY-MM-DDTHH:MM:SS.sssZ` (never `+00:00`).
+- **Error headers:** Emit `X-Error-Code` (`RepoNotFound`, `RevisionNotFound`, `EntryNotFound`, `GatedRepo`), `X-Error-Message`, and JSON `{"error": "..."}`. Invalid Bearer token returns `401` with `X-Error-Message: Invalid credentials in Authorization header`.
+- **`HEAD` vs `GET` on absent files in partial mirrors:** `HEAD .../resolve/{rev}/{path}` for a file present in the repo tree **always returns `200 OK`** with metadata headers (returning `404` causes `huggingface_hub` to permanently negative-cache the file for that commit SHA). `GET .../resolve/{rev}/{path}` when absent and pull-through is disallowed returns **`409 Conflict`** with `X-Error-Code: EntryNotFound`, `X-Repo-Commit`, and an actionable message.
+- **No Xet:** `/api/.../xet-read-token/...` returns `404` and no `X-Xet-*` headers or `xetHash` fields are emitted, guaranteeing `huggingface_hub` uses standard resumable HTTPS.
+- **Redirect & Stall Hygiene:** Upstream `CheckRedirect` strips `Authorization`/`Cookie` on scheme or host/port change; read stall timeout applies only while blocked inside upstream `Read()`.
 
 ### 8.2 Two-Phase Streaming Pull-Through & Visibility Rules *(Design Calls)*
 
@@ -304,19 +309,13 @@ Pull-through is controlled by settings:
      - Ensure Phase-1 metadata exists for `(kind, repoID, rev)`.
      - `HEAD`: return metadata headers from `FileEntry` (or upstream `HEAD`) without pulling bytes.
      - Check guardrails (`max_file_bytes`, `max_total_bytes`); if exceeded, stream directly from upstream without caching.
-     - **Full-file `GET` (no `Range` header, or `bytes=0-`):**
+     - **Spool-and-Tail Streaming `GET` (Full or Ranged):**
        - Check an in-process `InFlightHub` keyed by `(repoID, commitSHA, path)`.
-       - If no in-flight download exists, start a **Tee-Stream Pipeline**:
-         - Open upstream HTTPS `GET` via `UpstreamClient.OpenFile`.
-         - Write upstream bytes simultaneously to:
-           1. The requesting client's `http.ResponseWriter` (flushed continuously — zero wait time before first byte!)
-           2. A background storage writer (`io.Pipe` or staged `.part` file → `BlobStore.PutStream` / `PutFile`) computing SHA-256 on the fly.
-         - If the HTTP client disconnects mid-stream and `pull_through_continue_on_disconnect=true`, decouple the upstream-to-storage goroutine from `r.Context()` so the file finishes caching cleanly for the client's next retry or air-gapped use.
-         - On verified EOF (byte count matches expected size / LFS sha256 matches if known), atomically commit `Blob` + mark `FileEntry.State = present` + update `Repository.StoredBytes` + emit `pullthrough.cached` activity event.
-       - If another client requests the same file while in-flight, stream from the shared staging reader/broadcaster or pass through cleanly without duplicating the upstream download.
-     - **Partial `Range` `GET` (`Range: bytes=X-Y`):**
-       - Stream the exact upstream byte range directly to the client (`206 Partial Content`) so chunked/resumed clients (`huggingface_hub`, `llama-server`) never stall.
-       - Simultaneously enqueue a deduplicated background resumable download job for the full file so future requests hit local storage.
+       - If no in-flight transfer exists, create a temporary spool file and launch an upstream download goroutine under `context.WithoutCancel(ctx)` (when `pull_through_continue_on_disconnect=true`):
+         - Opens upstream HTTPS `GET` from byte 0 via `UpstreamClient.OpenFile`, streams into the spool file while computing SHA-256 on the fly and broadcasting progress notifications to waiting readers (`close(ch)` + replace channel).
+         - On verified EOF (size + SHA-256 match), atomically commits via `BlobStore.PutFile`, updates `Blob` + `FileEntry.State = present` + `Repository.StoredBytes`, and unlinks the spool file once all active readers close.
+       - Every requesting client (both the initiator and any concurrent coalesced reader) attaches a **`tailReader`** backed by `spoolFile.ReadAt` starting at `rng.Start` (0 for full `GET`, or exact byte offset for `Range: bytes=X-Y`), blocking on the broadcast channel whenever `offset == written` and returning `200 OK` or `206 Partial Content` with **zero wait for the full model to finish**!
+       - If guardrails skip caching, stream the requested full or ranged response directly from upstream without spooling.
 
 ---
 
@@ -351,12 +350,12 @@ Pull-through is controlled by settings:
 
 ## 10. Security, Auth & Secrets
 
-- **First-run setup (Gitea Mirror style):** When `users` table is empty, Web UI redirects to `/setup` to create the admin account (or auto-bootstraps via `DEEPWELL_ADMIN_USER` / `DEEPWELL_ADMIN_PASSWORD` env vars for headless Docker).
+- **First-run setup (Gitea Mirror style):** When `users` table is empty, Web UI redirects to `/setup` to create the admin account (or auto-bootstraps via `DEEPWELL_ADMIN_USER` / `DEEPWELL_ADMIN_PASSWORD` env vars for headless Docker). Registration is enforced server-side (`403 SIGNUP_CLOSED`) as soon as `userCount > 0`.
 - **Web UI auth:** `HttpOnly`, `SameSite=Lax` signed session cookie (HMAC-SHA256 using persistent random secret stored in `<data_dir>/master.key` or `DEEPWELL_SECRET_KEY`).
 - **HF Client auth:**
   - Setting `allow_anonymous_hf_read` (default `true` for frictionless air-gapped LAN use; toggleable in Settings).
-  - Scoped API tokens (`dw_<32-byte-base62>`), displayed once on creation, stored as SHA-256 hash. Accepted via `Authorization: Bearer dw_...` on both HF API (`/api/whoami-v2`, `/api/models/...`, `/resolve/...`) and Deepwell's management REST API.
-- **Upstream HF Token Encryption:** Stored in SQLite `settings` encrypted with **AES-256-GCM** using a 32-byte key derived from `DEEPWELL_ENCRYPTION_KEY` (or auto-generated `<data_dir>/master.key` with `0600` permissions). Never returned in plaintext to the frontend (masked as `hf_•••••xxxx`).
+  - Scoped API tokens (`dw_<32-byte-base62>`), displayed once on creation, stored as SHA-256 hash. Accepted via `Authorization: Bearer dw_...` on both HF API (`/api/whoami-v2`, `/api/models/...`, `/resolve/...`) and Deepwell's management REST API. Requests authenticated with a `dw_` token are blocked (`403`) from minting new API tokens (self-escalation guard).
+- **Upstream HF Token Encryption & Origin Binding:** Stored in SQLite `settings` encrypted with **AES-256-GCM** using a 32-byte key derived from `DEEPWELL_ENCRYPTION_KEY` (or auto-generated `<data_dir>/master.key` with `0600` permissions). Write-only GET contract (`has_hf_token: bool` only, never plaintext). Changing the configured upstream URL's origin clears/requires re-entering the stored token so it cannot be exfiltrated to a different host.
 
 ---
 
